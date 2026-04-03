@@ -117,15 +117,22 @@ export function getAssetTypeConfig(name: AssetTypeName): AssetTypeConfig {
 export const CASH_FLOW_TYPES = {
   ORDER_BUY:          "order_buy",
   ORDER_SELL:         "order_sell",
+  ORDER_SETTLEMENT:   "order_settlement",
+  STOCK_SETTLEMENT:   "stock_settlement",
   DIVIDEND:           "dividend",
   COUPON:             "coupon",
   FI_MATURITY:        "fi_maturity",
   FX_HEDGE_SETTLE:    "fx_hedge_settlement",
+  FX_SETTLEMENT:      "fx_settlement",
   CAPITAL_CALL:       "capital_call",
+  CAPITAL_OUTFLOW:    "capital_outflow",
   REDEMPTION:         "redemption",
   SUBSCRIPTION:       "subscription",
+  INVESTMENT:         "investment",
   MANAGEMENT_FEE:     "management_fee",
+  FEE:                "fee",
   EXPENSE:            "expense",
+  INTEREST:           "interest",
 } as const;
 
 export type CashFlowType = typeof CASH_FLOW_TYPES[keyof typeof CASH_FLOW_TYPES];
@@ -133,30 +140,44 @@ export type CashFlowType = typeof CASH_FLOW_TYPES[keyof typeof CASH_FLOW_TYPES];
 export const CASH_FLOW_LABELS: Record<CashFlowType, string> = {
   order_buy:          "Trade Settlement (Buy)",
   order_sell:         "Trade Settlement (Sell)",
+  order_settlement:   "Order Settlement",
+  stock_settlement:   "Stock Settlement",
   dividend:           "Dividend",
   coupon:             "Coupon / Interest",
   fi_maturity:        "Bond Maturity",
   fx_hedge_settlement:"FX Hedge Settlement",
+  fx_settlement:      "FX Settlement",
   capital_call:       "Capital Call",
+  capital_outflow:    "Capital Outflow",
   redemption:         "Investor Redemption",
   subscription:       "Investor Subscription",
+  investment:         "Investment",
   management_fee:     "Management / Perf. Fee",
+  fee:                "Fee",
   expense:            "Fund Expense",
+  interest:           "Interest",
 };
 
 /** Whether a cash flow type is inherently an inflow (positive) or outflow (negative) */
 export const CASH_FLOW_DIRECTION: Record<CashFlowType, "inflow" | "outflow" | "either"> = {
   order_buy:          "outflow",
   order_sell:         "inflow",
+  order_settlement:   "either",
+  stock_settlement:   "either",
   dividend:           "inflow",
   coupon:             "inflow",
   fi_maturity:        "inflow",
   fx_hedge_settlement:"either",
+  fx_settlement:      "either",
   capital_call:       "outflow",
+  capital_outflow:    "outflow",
   redemption:         "outflow",
   subscription:       "inflow",
+  investment:         "outflow",
   management_fee:     "outflow",
+  fee:                "outflow",
   expense:            "outflow",
+  interest:           "inflow",
 };
 
 // =============================================================================
@@ -189,6 +210,7 @@ export type SettlementStatus = typeof SETTLEMENT_STATUS[keyof typeof SETTLEMENT_
 
 export const CASH_FLOW_STATUS = {
   FORECAST:  "forecast",
+  PROJECTED: "projected",
   CONFIRMED: "confirmed",
   SETTLED:   "settled",
   CANCELLED: "cancelled",
@@ -204,6 +226,40 @@ export type CashFlowStatus = typeof CASH_FLOW_STATUS[keyof typeof CASH_FLOW_STAT
  * Use these when building table column definitions, API query params,
  * or database column references to guarantee consistency.
  */
+// =============================================================================
+// Cash Flow & Projection interfaces
+// =============================================================================
+
+export interface CashFlowItem {
+  id: string;
+  fund_id: string;
+  type: CashFlowType;
+  accrual_date: string;
+  settlement_date: string;
+  amount: number;
+  currency: string;
+  amount_nzd: number;
+  counterparty: string;
+  reference_id?: string;
+  reference_type: string;
+  status: CashFlowStatus;
+  notes?: string;
+}
+
+export interface CashProjectionDay {
+  date: string;
+  opening_balance: number;
+  inflows: number;
+  outflows: number;
+  net_settlements: number;
+  projected_balance: number;
+  items: CashFlowItem[];
+}
+
+// =============================================================================
+// Holding / Price field names — canonical column identifiers
+// =============================================================================
+
 export const HOLDING_FIELDS = {
   ID:               "id",
   FUND_ID:          "fund_id",
@@ -244,7 +300,7 @@ export interface CashFlowItem {
   notes?: string;
 }
 
-export type ThemePreference = "bloomberg" | "light" | "default";
+export type ThemePreference = "bloomberg" | "default" | "dark" | "light" | "high-contrast";
 
 export interface CashProjectionDay {
   date: string;

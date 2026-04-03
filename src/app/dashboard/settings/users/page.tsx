@@ -194,8 +194,9 @@ function AddUserModal({
     // which requires the service-role key on a secure server action.
     // Here we demonstrate the client-side call pattern.
     try {
+      // database.types.ts is a placeholder; cast until supabase gen types is run
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error } = await supabase.rpc("invite_org_user" as any, {
+      const { error } = await (supabase as any).rpc("invite_org_user", {
         p_email: data.email,
         p_full_name: data.full_name,
         p_role: data.role,
@@ -477,8 +478,12 @@ export default function UsersPage() {
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
 
     try {
-      // @ts-ignore — Supabase generated types don't include role_id on user_profiles update
-      await (supabase.from("user_profiles") as any).update({ role_id: role }).eq("id", userId);
+      // database.types.ts is a placeholder; cast until supabase gen types is run
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (supabase as any)
+        .from("user_profiles")
+        .update({ role_id: role })
+        .eq("id", userId);
     } finally {
       setSavingRoleFor(null);
       setEditingUserId(null);
@@ -493,8 +498,12 @@ export default function UsersPage() {
     );
 
     try {
-      // @ts-ignore — Supabase generated types don't include is_active on user_profiles update
-      await (supabase.from("user_profiles") as any).update({ is_active: newState }).eq("id", userId);
+      // database.types.ts is a placeholder; cast until supabase gen types is run
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (supabase as any)
+        .from("user_profiles")
+        .update({ is_active: newState })
+        .eq("id", userId);
     } finally {
       setTogglingFor(null);
     }
