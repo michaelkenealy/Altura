@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { FundSelector } from "@/components/dashboard/FundSelector";
 import { DataTable, fmtCurrency, fmtNumber, PnlCell } from "@/components/data-table/DataTable";
@@ -119,8 +119,25 @@ const holdingColumns: ColumnDef<Holding>[] = [
     ),
   },
   {
-    id: "pnl",
-    header: "P&L %",
+    id: "daily_pnl",
+    header: "Daily P&L",
+    accessorFn: (r) => r.daily_pnl_pct,
+    cell: ({ row }) => (
+      <div>
+        <PnlCell value={row.original.daily_pnl_pct} />
+        <div className="text-xs mt-0.5 tabular-nums" style={{ color: "var(--altura-text-muted)" }}>
+          vs prior:{" "}
+          <span style={{ color: row.original.daily_pnl_pct >= 0 ? "var(--status-positive)" : "var(--status-negative)" }}>
+            {row.original.daily_pnl_pct >= 0 ? "+" : ""}
+            {row.original.daily_pnl_pct.toFixed(2)}%
+          </span>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: "total_pnl",
+    header: "Cost P&L",
     accessorFn: (r) => r.pnl_pct,
     cell: ({ row }) => <PnlCell value={row.original.pnl_pct} />,
   },
@@ -145,6 +162,12 @@ export default function PortfolioPage() {
   const { data: summary } = useFundSummary(effectiveFundId);
 
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
+  // Compute daily P&L from actual prices (prior_close vs last_price) across all holdings
+  const dailyPnlNZD = useMemo(
+    () => groups.reduce((sum, g) => sum + g.holdings.reduce((s, h) => s + h.daily_pnl_local * h.fx_rate, 0), 0),
+    [groups],
+  );
 
   function toggleGroup(id: string) {
     setCollapsed((prev) => {
@@ -180,8 +203,8 @@ export default function PortfolioPage() {
             { label: "Holdings", value: String(summary.num_holdings) },
             {
               label: "Daily P&L",
-              value: fmtCurrency(summary.daily_pnl, true),
-              color: summary.daily_pnl >= 0 ? "var(--status-positive)" : "var(--status-negative)",
+              value: fmtCurrency(dailyPnlNZD, true),
+              color: dailyPnlNZD >= 0 ? "var(--status-positive)" : "var(--status-negative)",
             },
             {
               label: "MTD Return",

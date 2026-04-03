@@ -4,6 +4,10 @@
 // Set USE_MOCK_DATA = false when Supabase is connected.
 // =============================================================================
 
+export { ASSET_TYPE_IDS, ASSET_TYPE_CONFIG, CASH_FLOW_TYPES, CASH_FLOW_LABELS, ORDER_SIDE, ORDER_STATUS, SETTLEMENT_STATUS, CASH_FLOW_STATUS } from "@/types/finance";
+export type { AssetTypeId, AssetTypeName, AssetTypeConfig, CashFlowType, CashFlowStatus, OrderSide, OrderStatus, SettlementStatus } from "@/types/finance";
+import { ASSET_TYPE_IDS, ASSET_TYPE_CONFIG, type CashFlowType, type OrderSide, type OrderStatus } from "@/types/finance";
+
 export const USE_MOCK_DATA = true;
 
 // ---------------------------------------------------------------------------
@@ -52,15 +56,44 @@ export interface Holding {
   quantity: number;
   avg_cost_local: number;
   avg_cost_nzd: number;
-  last_price: number;
+  last_price: number;      // last close price
+  prior_close: number;     // prior day close — drives daily P&L
   market_value_local: number;
   market_value_nzd: number;
   weight_pct: number;
   fx_rate: number;
-  pnl_local: number;
-  pnl_pct: number;
+  pnl_local: number;       // total unrealised P&L vs avg_cost (local ccy)
+  pnl_pct: number;         // total unrealised P&L % vs avg_cost
+  daily_pnl_local: number; // daily P&L vs prior_close (local ccy)
+  daily_pnl_pct: number;   // daily P&L % vs prior_close
   as_of_date: string;
 }
+
+/**
+ * Price adjustment record — accommodates dividends and corporate actions.
+ *
+ * On application:
+ *  - dividend / return_of_capital: credit amount_per_share × quantity to cash; avg_cost unchanged
+ *  - stock_split / bonus_issue:    multiply quantity × adjustment_ratio; divide avg_cost ÷ adjustment_ratio
+ *  - rights_issue:                 new shares issued at subscription_price; blended avg_cost recalc
+ *  - spin_off:                     allocate portion of cost basis to new_security_id; both positions adjusted
+ */
+export interface PriceAdjustment {
+  id: string;
+  security_id: string;
+  ex_date: string;                   // price goes ex on this date
+  record_date?: string;
+  pay_date?: string;
+  type: "dividend" | "stock_split" | "bonus_issue" | "rights_issue" | "spin_off" | "return_of_capital";
+  amount_per_share?: number;         // cash dividend or return of capital (local ccy)
+  adjustment_ratio?: number;         // split/bonus ratio (e.g. 2.0 = 2-for-1 split)
+  new_security_id?: string;          // spin-off target security
+  currency?: string;
+  franking_pct?: number;             // AU franking credits 0–1
+  notes?: string;
+}
+
+// CashFlowType and CashFlowForecast are defined further below with mock data.
 
 export interface Trade {
   id: string;
@@ -113,21 +146,20 @@ export interface AumDataPoint {
 }
 
 // ---------------------------------------------------------------------------
-// Asset Types
+// Asset Types — derived from canonical finance.ts config
 // ---------------------------------------------------------------------------
 
-export const ASSET_TYPES: AssetType[] = [
-  { id: "at-1", name: "Stocks", sort_order: 1 },
-  { id: "at-2", name: "Fixed Income", sort_order: 2 },
-  { id: "at-3", name: "Hedges", sort_order: 3 },
-  { id: "at-4", name: "Cash", sort_order: 4 },
-];
+export const ASSET_TYPES: AssetType[] = Object.values(ASSET_TYPE_CONFIG).map((c) => ({
+  id: c.id,
+  name: c.name,
+  sort_order: c.sort_order,
+}));
 
 const AT = {
-  stocks: ASSET_TYPES[0],
-  fi: ASSET_TYPES[1],
-  hedges: ASSET_TYPES[2],
-  cash: ASSET_TYPES[3],
+  stocks: ASSET_TYPES.find((a) => a.id === ASSET_TYPE_IDS.STOCKS)!,
+  fi:     ASSET_TYPES.find((a) => a.id === ASSET_TYPE_IDS.FIXED_INCOME)!,
+  hedges: ASSET_TYPES.find((a) => a.id === ASSET_TYPE_IDS.HEDGES)!,
+  cash:   ASSET_TYPES.find((a) => a.id === ASSET_TYPE_IDS.CASH)!,
 };
 
 // ---------------------------------------------------------------------------
@@ -234,7 +266,8 @@ function mkHolding(
   quantity: number,
   avg_cost_local: number,
   last_price: number,
-  fx_rate: number, // local to NZD (how many NZD per 1 local unit)
+  prior_close: number,       // prior day close price — drives daily P&L
+  fx_rate: number,           // local to NZD (how many NZD per 1 local unit)
   total_aum_nzd: number,
 ): Holding {
   const market_value_local = quantity * last_price;
@@ -242,6 +275,8 @@ function mkHolding(
   const avg_cost_nzd = avg_cost_local * fx_rate;
   const pnl_local = (last_price - avg_cost_local) * quantity;
   const pnl_pct = ((last_price - avg_cost_local) / avg_cost_local) * 100;
+  const daily_pnl_local = (last_price - prior_close) * quantity;
+  const daily_pnl_pct = prior_close > 0 ? ((last_price - prior_close) / prior_close) * 100 : 0;
   const weight_pct = (market_value_nzd / total_aum_nzd) * 100;
 
   return {
@@ -253,12 +288,15 @@ function mkHolding(
     avg_cost_local,
     avg_cost_nzd,
     last_price,
+    prior_close,
     market_value_local,
     market_value_nzd,
     weight_pct,
     fx_rate,
     pnl_local,
     pnl_pct,
+    daily_pnl_local,
+    daily_pnl_pct,
     as_of_date: "2026-03-31",
   };
 }
@@ -271,46 +309,47 @@ const AUD_NZD = 1.0941; // 1 AUD = 1.0941 NZD
 const USD_NZD = 1.6260; // 1 USD = 1.6260 NZD
 
 // --- NZ Growth Fund Holdings ---
+// prior_close values simulate realistic overnight moves
 export const NZG_HOLDINGS: Holding[] = [
-  mkHolding("h-nzg-fph", "f-nzg", "s-fph", 1_200_000, 18.50, 22.45, NZD, NZG_AUM),
-  mkHolding("h-nzg-spk", "f-nzg", "s-spk", 3_000_000, 3.45, 3.28, NZD, NZG_AUM),
-  mkHolding("h-nzg-mft", "f-nzg", "s-mft", 200_000, 60.00, 65.20, NZD, NZG_AUM),
-  mkHolding("h-nzg-atm", "f-nzg", "s-atm", 1_500_000, 9.20, 8.75, NZD, NZG_AUM),
-  mkHolding("h-nzg-mel", "f-nzg", "s-mel", 1_000_000, 5.80, 6.15, NZD, NZG_AUM),
-  mkHolding("h-nzg-aia", "f-nzg", "s-aia", 800_000, 7.20, 7.90, NZD, NZG_AUM),
-  mkHolding("h-nzg-csl", "f-nzg", "s-csl", 50_000, 255.00, 291.40, AUD_NZD, NZG_AUM),
-  mkHolding("h-nzg-aapl", "f-nzg", "s-aapl", 32_000, 185.00, 229.50, USD_NZD, NZG_AUM),
-  mkHolding("h-nzg-nzgb28", "f-nzg", "s-nzgb28", 200_000, 100.00, 102.50, NZD, NZG_AUM),
-  mkHolding("h-nzg-nzgb31", "f-nzg", "s-nzgb31", 100_000, 99.50, 101.20, NZD, NZG_AUM),
-  mkHolding("h-nzg-sp500p", "f-nzg", "s-sp500p", 500, 18.00, 24.60, USD_NZD, NZG_AUM),
-  mkHolding("h-nzg-cash", "f-nzg", "s-nzdcash", 7_250_000, 1.0, 1.0, NZD, NZG_AUM),
+  mkHolding("h-nzg-fph",    "f-nzg", "s-fph",     1_200_000, 18.50, 22.45, 22.20, NZD,     NZG_AUM),
+  mkHolding("h-nzg-spk",    "f-nzg", "s-spk",     3_000_000, 3.45,  3.28,  3.31,  NZD,     NZG_AUM),
+  mkHolding("h-nzg-mft",    "f-nzg", "s-mft",     200_000,   60.00, 65.20, 64.60, NZD,     NZG_AUM),
+  mkHolding("h-nzg-atm",    "f-nzg", "s-atm",     1_500_000, 9.20,  8.75,  8.62,  NZD,     NZG_AUM),
+  mkHolding("h-nzg-mel",    "f-nzg", "s-mel",     1_000_000, 5.80,  6.15,  6.10,  NZD,     NZG_AUM),
+  mkHolding("h-nzg-aia",    "f-nzg", "s-aia",     800_000,   7.20,  7.90,  7.82,  NZD,     NZG_AUM),
+  mkHolding("h-nzg-csl",    "f-nzg", "s-csl",     50_000,    255.00, 291.40, 289.20, AUD_NZD, NZG_AUM),
+  mkHolding("h-nzg-aapl",   "f-nzg", "s-aapl",    32_000,    185.00, 229.50, 231.00, USD_NZD, NZG_AUM),
+  mkHolding("h-nzg-nzgb28", "f-nzg", "s-nzgb28",  200_000,   100.00, 102.50, 102.40, NZD,  NZG_AUM),
+  mkHolding("h-nzg-nzgb31", "f-nzg", "s-nzgb31",  100_000,   99.50,  101.20, 101.10, NZD,  NZG_AUM),
+  mkHolding("h-nzg-sp500p", "f-nzg", "s-sp500p",  500,       18.00,  24.60, 23.50, USD_NZD, NZG_AUM),
+  mkHolding("h-nzg-cash",   "f-nzg", "s-nzdcash", 7_250_000, 1.0,    1.0,   1.0,  NZD,     NZG_AUM),
 ];
 
 // --- Pacific Income Fund Holdings ---
 export const PIF_HOLDINGS: Holding[] = [
-  mkHolding("h-pif-nzgb28", "f-pif", "s-nzgb28", 300_000, 99.80, 102.50, NZD, PIF_AUM),
-  mkHolding("h-pif-nzgb31", "f-pif", "s-nzgb31", 200_000, 98.50, 101.20, NZD, PIF_AUM),
-  mkHolding("h-pif-anzb", "f-pif", "s-anzb", 150_000, 100.20, 100.50, NZD, PIF_AUM),
-  mkHolding("h-pif-wcdb", "f-pif", "s-wcdb", 200_000, 100.10, 99.80, NZD, PIF_AUM),
-  mkHolding("h-pif-fbu", "f-pif", "s-fbu", 2_000_000, 3.55, 3.20, NZD, PIF_AUM),
-  mkHolding("h-pif-pct", "f-pif", "s-pct", 5_000_000, 1.20, 1.18, NZD, PIF_AUM),
-  mkHolding("h-pif-nzdfwd", "f-pif", "s-nzdfwd", 10_000_000, 0.05, 0.048, NZD, PIF_AUM),
-  mkHolding("h-pif-cash", "f-pif", "s-nzdcash", 8_700_000, 1.0, 1.0, NZD, PIF_AUM),
-  mkHolding("h-pif-audcash", "f-pif", "s-audcash", 2_000_000, 1.0, 1.0, AUD_NZD, PIF_AUM),
+  mkHolding("h-pif-nzgb28",  "f-pif", "s-nzgb28",  300_000,    99.80,  102.50, 102.40, NZD,     PIF_AUM),
+  mkHolding("h-pif-nzgb31",  "f-pif", "s-nzgb31",  200_000,    98.50,  101.20, 101.10, NZD,     PIF_AUM),
+  mkHolding("h-pif-anzb",    "f-pif", "s-anzb",    150_000,    100.20, 100.50, 100.45, NZD,     PIF_AUM),
+  mkHolding("h-pif-wcdb",    "f-pif", "s-wcdb",    200_000,    100.10, 99.80,  99.95,  NZD,     PIF_AUM),
+  mkHolding("h-pif-fbu",     "f-pif", "s-fbu",     2_000_000,  3.55,   3.20,   3.18,   NZD,     PIF_AUM),
+  mkHolding("h-pif-pct",     "f-pif", "s-pct",     5_000_000,  1.20,   1.18,   1.17,   NZD,     PIF_AUM),
+  mkHolding("h-pif-nzdfwd",  "f-pif", "s-nzdfwd",  10_000_000, 0.05,   0.048,  0.046,  NZD,     PIF_AUM),
+  mkHolding("h-pif-cash",    "f-pif", "s-nzdcash", 8_700_000,  1.0,    1.0,    1.0,    NZD,     PIF_AUM),
+  mkHolding("h-pif-audcash", "f-pif", "s-audcash", 2_000_000,  1.0,    1.0,    1.0,    AUD_NZD, PIF_AUM),
 ];
 
 // --- Global Hedge Fund Holdings ---
 export const GHF_HOLDINGS: Holding[] = [
-  mkHolding("h-ghf-fph", "f-ghf", "s-fph", 400_000, 20.10, 22.45, NZD, GHF_AUM),
-  mkHolding("h-ghf-msft", "f-ghf", "s-msft", 12_000, 385.00, 421.50, USD_NZD, GHF_AUM),
-  mkHolding("h-ghf-bhp", "f-ghf", "s-bhp", 200_000, 40.50, 44.20, AUD_NZD, GHF_AUM),
-  mkHolding("h-ghf-aapl", "f-ghf", "s-aapl", 8_000, 195.00, 229.50, USD_NZD, GHF_AUM),
-  mkHolding("h-ghf-nzgb31", "f-ghf", "s-nzgb31", 50_000, 100.00, 101.20, NZD, GHF_AUM),
-  mkHolding("h-ghf-nzdfwd", "f-ghf", "s-nzdfwd", 20_000_000, 0.04, 0.048, NZD, GHF_AUM),
-  mkHolding("h-ghf-sp500p", "f-ghf", "s-sp500p", 1_000, 14.00, 24.60, USD_NZD, GHF_AUM),
-  mkHolding("h-ghf-vixc", "f-ghf", "s-vixc", 500, 3.50, 4.80, USD_NZD, GHF_AUM),
-  mkHolding("h-ghf-cash", "f-ghf", "s-nzdcash", 6_200_000, 1.0, 1.0, NZD, GHF_AUM),
-  mkHolding("h-ghf-usdcash", "f-ghf", "s-usdcash", 1_500_000, 1.0, 1.0, USD_NZD, GHF_AUM),
+  mkHolding("h-ghf-fph",     "f-ghf", "s-fph",     400_000,    20.10,  22.45, 22.20, NZD,     GHF_AUM),
+  mkHolding("h-ghf-msft",    "f-ghf", "s-msft",    12_000,     385.00, 421.50, 419.20, USD_NZD, GHF_AUM),
+  mkHolding("h-ghf-bhp",     "f-ghf", "s-bhp",     200_000,    40.50,  44.20, 43.80, AUD_NZD, GHF_AUM),
+  mkHolding("h-ghf-aapl",    "f-ghf", "s-aapl",    8_000,      195.00, 229.50, 231.00, USD_NZD, GHF_AUM),
+  mkHolding("h-ghf-nzgb31",  "f-ghf", "s-nzgb31",  50_000,     100.00, 101.20, 101.10, NZD,    GHF_AUM),
+  mkHolding("h-ghf-nzdfwd",  "f-ghf", "s-nzdfwd",  20_000_000, 0.04,   0.048, 0.046, NZD,     GHF_AUM),
+  mkHolding("h-ghf-sp500p",  "f-ghf", "s-sp500p",  1_000,      14.00,  24.60, 23.50, USD_NZD, GHF_AUM),
+  mkHolding("h-ghf-vixc",    "f-ghf", "s-vixc",    500,        3.50,   4.80,  4.50,  USD_NZD, GHF_AUM),
+  mkHolding("h-ghf-cash",    "f-ghf", "s-nzdcash", 6_200_000,  1.0,    1.0,   1.0,   NZD,     GHF_AUM),
+  mkHolding("h-ghf-usdcash", "f-ghf", "s-usdcash", 1_500_000,  1.0,    1.0,   1.0,   USD_NZD, GHF_AUM),
 ];
 
 export const ALL_HOLDINGS: Holding[] = [...NZG_HOLDINGS, ...PIF_HOLDINGS, ...GHF_HOLDINGS];
@@ -630,8 +669,7 @@ export const MOCK_MODEL_PORTFOLIO: Record<string, ModelHolding[]> = {
 
 // ─── User-Views Orders (Buyside Blotter) ────────────────────────────────────
 
-export type OrderStatus = "draft" | "pending" | "sent" | "partial" | "filled" | "cancelled";
-export type OrderSide = "buy" | "sell";
+// OrderStatus and OrderSide are re-exported from @/types/finance — do not redefine here.
 
 export interface Order {
   id: string;
@@ -708,6 +746,65 @@ export const MOCK_CASH_MOVEMENTS: CashMovement[] = [
   { id: "CM-007", date: "2026-03-28", fundId: "f-nzg", type: "redemption", amount: -5_200_000, currency: "NZD", counterparty: "Kiwisaver Provider A", status: "processed" },
   { id: "CM-008", date: "2026-03-28", fundId: "f-ghf", type: "settlement", amount: -413_000, currency: "NZD", counterparty: "Macquarie Securities", status: "pending" },
 ];
+
+// ─── Cash Flow Forecasts ──────────────────────────────────────────────────────
+// Structured forward cash flow entries — single source of truth for the PM cash section.
+// Each entry has both an accrual_date (when recognised) and settlement_date (when cash moves).
+// Fixed income / FX hedges also carry a maturity_date for cash flow modelling.
+
+export interface CashFlowForecast {
+  id: string;
+  fund_id: string;
+  type: CashFlowType;
+  security_id?: string;
+  security_name?: string;
+  amount_nzd: number;         // positive = inflow, negative = outflow
+  currency: string;
+  amount_local: number;
+  fx_rate: number;
+  accrual_date: string;
+  settlement_date: string;
+  maturity_date?: string;     // Fixed Income / FX Hedges only
+  notes?: string;
+  status: "forecast" | "confirmed" | "settled" | "cancelled";
+}
+
+export const MOCK_CASH_FLOW_FORECASTS: CashFlowForecast[] = [
+  // ── NZ Growth Fund ──────────────────────────────────────────────────────────
+  // Trade settlements (T+2)
+  { id: "CF-001", fund_id: "f-nzg", type: "order_sell", security_id: "s-fph", security_name: "FPH — Sell 50k", amount_nzd: 1_130_000, currency: "NZD", amount_local: 1_130_000, fx_rate: 1.0, accrual_date: "2026-04-01", settlement_date: "2026-04-03", status: "confirmed" },
+  { id: "CF-002", fund_id: "f-nzg", type: "order_buy",  security_id: "s-mel", security_name: "MEL — Buy 80k",  amount_nzd: -488_000, currency: "NZD", amount_local: -488_000, fx_rate: 1.0, accrual_date: "2026-03-31", settlement_date: "2026-04-02", status: "confirmed" },
+  // Dividends
+  { id: "CF-003", fund_id: "f-nzg", type: "dividend", security_id: "s-mel", security_name: "MEL Dividend", amount_nzd: 120_000, currency: "NZD", amount_local: 120_000, fx_rate: 1.0, accrual_date: "2026-04-05", settlement_date: "2026-04-07", notes: "2H 2026 interim — $0.12/share", status: "forecast" },
+  { id: "CF-004", fund_id: "f-nzg", type: "dividend", security_id: "s-aapl", security_name: "AAPL Dividend", amount_nzd: 39_024, currency: "USD", amount_local: 24_000, fx_rate: USD_NZD, accrual_date: "2026-04-10", settlement_date: "2026-04-15", notes: "Q2 2026 — $0.25/share", status: "forecast" },
+  // Fixed income coupons
+  { id: "CF-005", fund_id: "f-nzg", type: "coupon", security_id: "s-nzgb28", security_name: "NZGB28 Coupon", amount_nzd: 450_000, currency: "NZD", amount_local: 450_000, fx_rate: 1.0, accrual_date: "2026-04-15", settlement_date: "2026-04-15", maturity_date: "2028-04-15", notes: "4.50% semi-annual coupon", status: "forecast" },
+  { id: "CF-006", fund_id: "f-nzg", type: "coupon", security_id: "s-nzgb31", security_name: "NZGB31 Coupon", amount_nzd: 250_000, currency: "NZD", amount_local: 250_000, fx_rate: 1.0, accrual_date: "2026-05-15", settlement_date: "2026-05-15", maturity_date: "2031-05-15", notes: "5.00% semi-annual coupon", status: "forecast" },
+  // Investor subscription
+  { id: "CF-007", fund_id: "f-nzg", type: "subscription", security_name: "Wellington Super Fund", amount_nzd: 2_500_000, currency: "NZD", amount_local: 2_500_000, fx_rate: 1.0, accrual_date: "2026-04-01", settlement_date: "2026-04-01", status: "confirmed" },
+  // Management fee
+  { id: "CF-008", fund_id: "f-nzg", type: "management_fee", security_name: "Q1 2026 Mgmt Fee", amount_nzd: -362_000, currency: "NZD", amount_local: -362_000, fx_rate: 1.0, accrual_date: "2026-04-07", settlement_date: "2026-04-07", notes: "1.0% p.a. pro-rated Q1", status: "forecast" },
+
+  // ── Pacific Income Fund ──────────────────────────────────────────────────────
+  { id: "CF-009", fund_id: "f-pif", type: "order_buy",  security_id: "s-nzgb31", security_name: "NZGB31 — Buy 75k", amount_nzd: -7_590_000, currency: "NZD", amount_local: -7_590_000, fx_rate: 1.0, accrual_date: "2026-04-01", settlement_date: "2026-04-03", status: "confirmed" },
+  { id: "CF-010", fund_id: "f-pif", type: "coupon", security_id: "s-nzgb28", security_name: "NZGB28 Coupon", amount_nzd: 675_000, currency: "NZD", amount_local: 675_000, fx_rate: 1.0, accrual_date: "2026-04-15", settlement_date: "2026-04-15", maturity_date: "2028-04-15", notes: "4.50% semi-annual coupon", status: "forecast" },
+  { id: "CF-011", fund_id: "f-pif", type: "coupon", security_id: "s-anzb", security_name: "ANZB Coupon", amount_nzd: 281_250, currency: "NZD", amount_local: 281_250, fx_rate: 1.0, accrual_date: "2026-04-20", settlement_date: "2026-04-22", maturity_date: "2027-04-20", notes: "Floating rate approx 5.25% p.a.", status: "forecast" },
+  { id: "CF-012", fund_id: "f-pif", type: "fi_maturity", security_id: "s-wcdb", security_name: "WCDB Maturity", amount_nzd: 19_960_000, currency: "NZD", amount_local: 19_960_000, fx_rate: 1.0, accrual_date: "2026-06-30", settlement_date: "2026-06-30", maturity_date: "2026-06-30", notes: "Full principal repayment", status: "forecast" },
+  { id: "CF-013", fund_id: "f-pif", type: "redemption", security_name: "NZ Retirement Trust", amount_nzd: -1_800_000, currency: "NZD", amount_local: -1_800_000, fx_rate: 1.0, accrual_date: "2026-04-01", settlement_date: "2026-04-03", status: "confirmed" },
+  { id: "CF-014", fund_id: "f-pif", type: "subscription", security_name: "ACC", amount_nzd: 8_000_000, currency: "NZD", amount_local: 8_000_000, fx_rate: 1.0, accrual_date: "2026-04-01", settlement_date: "2026-04-01", status: "confirmed" },
+  { id: "CF-015", fund_id: "f-pif", type: "management_fee", security_name: "Q1 2026 Mgmt Fee", amount_nzd: -218_625, currency: "NZD", amount_local: -218_625, fx_rate: 1.0, accrual_date: "2026-04-07", settlement_date: "2026-04-07", notes: "0.75% p.a. pro-rated Q1", status: "forecast" },
+
+  // ── Global Hedge Fund ────────────────────────────────────────────────────────
+  { id: "CF-016", fund_id: "f-ghf", type: "order_sell", security_id: "s-msft", security_name: "MSFT — Sell 2k", amount_nzd: 1_368_120, currency: "USD", amount_local: 841_400, fx_rate: USD_NZD, accrual_date: "2026-03-31", settlement_date: "2026-04-02", status: "confirmed" },
+  { id: "CF-017", fund_id: "f-ghf", type: "fx_hedge_settlement", security_id: "s-nzdfwd", security_name: "NZD/USD 3M Fwd", amount_nzd: 960_000, currency: "NZD", amount_local: 960_000, fx_rate: 1.0, accrual_date: "2026-06-30", settlement_date: "2026-06-30", maturity_date: "2026-06-30", notes: "Gain on 3M forward at 0.618 vs 0.615 spot", status: "forecast" },
+  { id: "CF-018", fund_id: "f-ghf", type: "coupon", security_id: "s-nzgb31", security_name: "NZGB31 Coupon", amount_nzd: 125_000, currency: "NZD", amount_local: 125_000, fx_rate: 1.0, accrual_date: "2026-05-15", settlement_date: "2026-05-15", maturity_date: "2031-05-15", notes: "5.00% semi-annual coupon", status: "forecast" },
+  { id: "CF-019", fund_id: "f-ghf", type: "dividend", security_id: "s-fph", security_name: "FPH Dividend", amount_nzd: 40_000, currency: "NZD", amount_local: 40_000, fx_rate: 1.0, accrual_date: "2026-04-05", settlement_date: "2026-04-07", notes: "Interim dividend $0.10/share", status: "forecast" },
+  { id: "CF-020", fund_id: "f-ghf", type: "management_fee", security_name: "Q1 2026 Mgmt Fee", amount_nzd: -155_250, currency: "NZD", amount_local: -155_250, fx_rate: 1.0, accrual_date: "2026-04-07", settlement_date: "2026-04-07", notes: "1.0% p.a. + 15% perf. fee pro-rated Q1", status: "forecast" },
+];
+
+export function getCashFlowsByFund(fundId: string): CashFlowForecast[] {
+  return MOCK_CASH_FLOW_FORECASTS.filter((cf) => cf.fund_id === fundId);
+}
 
 // ─── Data Imports ─────────────────────────────────────────────────────────────
 
