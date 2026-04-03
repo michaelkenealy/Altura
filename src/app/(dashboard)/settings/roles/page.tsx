@@ -3,103 +3,71 @@
 import { useState } from "react";
 import { Check, X, Shield, Lock, ChevronDown, ChevronUp, Info } from "lucide-react";
 import { ROLE_PERMISSIONS } from "@/config/permissions";
+import { BuysideRole, BUYSIDE_ROLE_DEFINITIONS, BUYSIDE_ROLE_LABELS } from "@/types/auth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useRequirePermission } from "@/hooks/useRequireAuth";
-import type { Permission, Role } from "@/config/permissions";
+import type { Permission } from "@/types/auth";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const ROLE_LABELS: Record<Role, string> = {
-  super_admin: "Super Admin",
-  admin: "Admin",
-  portfolio_manager: "Portfolio Mgr",
-  analyst: "Analyst",
-  trader: "Trader",
-  compliance_officer: "Compliance",
-  operations: "Operations",
-  viewer: "Viewer",
-};
+const ROLE_LABELS = BUYSIDE_ROLE_LABELS;
 
-const ROLE_DESCRIPTIONS: Record<Role, string> = {
-  super_admin: "Full platform access including user management and billing.",
-  admin: "Manage users, roles, and all fund data. Cannot delete users.",
-  portfolio_manager: "Manage portfolios, funds, and create orders.",
-  analyst: "Read-only access to all investment data and reports.",
-  trader: "Create and manage orders. No compliance or admin access.",
-  compliance_officer: "Monitor compliance rules and approve orders.",
-  operations: "Manage operational tasks, cash movements, and settlements.",
-  viewer: "Read-only access to funds, portfolios, and orders.",
+const ROLE_DESCRIPTIONS: Record<BuysideRole, string> = {
+  [BuysideRole.MASTER]:            BUYSIDE_ROLE_DEFINITIONS[BuysideRole.MASTER].description,
+  [BuysideRole.COMPLIANCE]:        BUYSIDE_ROLE_DEFINITIONS[BuysideRole.COMPLIANCE].description,
+  [BuysideRole.PORTFOLIO_MANAGER]: BUYSIDE_ROLE_DEFINITIONS[BuysideRole.PORTFOLIO_MANAGER].description,
+  [BuysideRole.ANALYST]:           BUYSIDE_ROLE_DEFINITIONS[BuysideRole.ANALYST].description,
+  [BuysideRole.OPERATIONS]:        BUYSIDE_ROLE_DEFINITIONS[BuysideRole.OPERATIONS].description,
 };
 
 const PERMISSION_GROUPS: { label: string; permissions: Permission[] }[] = [
-  {
-    label: "Funds",
-    permissions: ["fund:read", "fund:write", "fund:delete"],
-  },
-  {
-    label: "Portfolio",
-    permissions: ["portfolio:read", "portfolio:write"],
-  },
-  {
-    label: "Orders",
-    permissions: ["order:read", "order:write", "order:approve"],
-  },
-  {
-    label: "Compliance",
-    permissions: ["compliance:read", "compliance:write"],
-  },
-  {
-    label: "Operations",
-    permissions: ["operations:read", "operations:write"],
-  },
-  {
-    label: "Users",
-    permissions: ["user:read", "user:write", "user:delete"],
-  },
-  {
-    label: "Roles",
-    permissions: ["role:read", "role:write"],
-  },
-  {
-    label: "Settings",
-    permissions: ["settings:read", "settings:write"],
-  },
+  { label: "Funds",           permissions: ["fund:read", "fund:write", "fund:delete"] },
+  { label: "Portfolio",       permissions: ["portfolio:read", "portfolio:write"] },
+  { label: "Orders",          permissions: ["order:read", "order:write", "order:approve"] },
+  { label: "Compliance",      permissions: ["compliance:read", "compliance:write"] },
+  { label: "Operations",      permissions: ["operations:read", "operations:write"] },
+  { label: "Model Portfolio", permissions: ["model_portfolio:read", "model_portfolio:write"] },
+  { label: "Analytics",       permissions: ["analytics:read", "report:export"] },
+  { label: "Users",           permissions: ["user:read", "user:write", "user:delete"] },
+  { label: "Roles",           permissions: ["role:read", "role:write"] },
+  { label: "Settings",        permissions: ["settings:read", "settings:write"] },
 ];
 
 const PERMISSION_LABELS: Record<Permission, string> = {
-  "fund:read": "View funds",
-  "fund:write": "Edit funds",
-  "fund:delete": "Delete funds",
-  "portfolio:read": "View portfolios",
-  "portfolio:write": "Edit portfolios",
-  "order:read": "View orders",
-  "order:write": "Create/edit orders",
-  "order:approve": "Approve orders",
-  "compliance:read": "View compliance",
-  "compliance:write": "Edit compliance rules",
-  "operations:read": "View operations",
-  "operations:write": "Edit operations",
-  "user:read": "View users",
-  "user:write": "Invite/edit users",
-  "user:delete": "Delete users",
-  "role:read": "View roles",
-  "role:write": "Edit roles",
-  "settings:read": "View settings",
-  "settings:write": "Edit settings",
+  "fund:read":             "View funds",
+  "fund:write":            "Edit funds",
+  "fund:delete":           "Delete funds",
+  "portfolio:read":        "View portfolios",
+  "portfolio:write":       "Edit portfolios",
+  "order:read":            "View orders",
+  "order:write":           "Create/edit orders",
+  "order:approve":         "Approve orders",
+  "compliance:read":       "View compliance",
+  "compliance:write":      "Edit compliance rules",
+  "operations:read":       "View operations",
+  "operations:write":      "Edit operations",
+  "model_portfolio:read":  "View model portfolios",
+  "model_portfolio:write": "Edit model portfolios",
+  "analytics:read":        "View analytics",
+  "report:export":         "Export reports",
+  "user:read":             "View users",
+  "user:write":            "Invite/edit users",
+  "user:delete":           "Delete users",
+  "role:read":             "View roles",
+  "role:write":            "Edit roles",
+  "settings:read":         "View settings",
+  "settings:write":        "Edit settings",
 };
 
-const ROLES = Object.keys(ROLE_LABELS) as Role[];
+const ROLES = Object.values(BuysideRole) as BuysideRole[];
 
-const ROLE_COLORS: Record<Role, string> = {
-  super_admin: "#C5A572",
-  admin: "#B08A52",
-  portfolio_manager: "#60A5FA",
-  analyst: "#A78BFA",
-  trader: "#4ADE80",
-  compliance_officer: "#FCD34D",
-  operations: "#2DD4BF",
-  viewer: "#94A3B8",
+const ROLE_COLORS: Record<BuysideRole, string> = {
+  [BuysideRole.MASTER]:            "#C5A572",
+  [BuysideRole.COMPLIANCE]:        "#FCD34D",
+  [BuysideRole.PORTFOLIO_MANAGER]: "#60A5FA",
+  [BuysideRole.ANALYST]:           "#A78BFA",
+  [BuysideRole.OPERATIONS]:        "#2DD4BF",
 };
 
 // ─── Permission Cell ──────────────────────────────────────────────────────────
@@ -158,7 +126,7 @@ function PermCell({
 
 // ─── Role Card (Summary) ──────────────────────────────────────────────────────
 
-function RoleCard({ role, isSelected, onClick }: { role: Role; isSelected: boolean; onClick: () => void }) {
+function RoleCard({ role, isSelected, onClick }: { role: BuysideRole; isSelected: boolean; onClick: () => void }) {
   const permCount = ROLE_PERMISSIONS[role].length;
   const totalPerms = Object.keys(PERMISSION_LABELS).length;
 
@@ -223,8 +191,8 @@ export default function RolesPage() {
   const { can } = usePermissions();
   const canEditRoles = can("role:write");
 
-  const [selectedRole, setSelectedRole] = useState<Role>("admin");
-  const [permissions, setPermissions] = useState<Record<Role, Permission[]>>({
+  const [selectedRole, setSelectedRole] = useState<BuysideRole>(BuysideRole.MASTER);
+  const [permissions, setPermissions] = useState<Record<BuysideRole, Permission[]>>({
     ...ROLE_PERMISSIONS,
   });
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
@@ -233,7 +201,7 @@ export default function RolesPage() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  function togglePermission(role: Role, permission: Permission) {
+  function togglePermission(role: BuysideRole, permission: Permission) {
     if (!canEditRoles) return;
     setPermissions((prev) => {
       const current = prev[role];

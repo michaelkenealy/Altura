@@ -26,39 +26,28 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuthStore } from "@/stores/authStore";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useRequirePermission } from "@/hooks/useRequireAuth";
-import { ROLE_PERMISSIONS } from "@/config/permissions";
-import type { Role } from "@/config/permissions";
+import { BuysideRole, BUYSIDE_ROLE_LABELS } from "@/types/auth";
 import type { UserProfile } from "@/types/user";
 import { formatDate } from "@/lib/utils";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface OrgUser extends UserProfile {
+// This page is Buyside-only — role is always a BuysideRole slug.
+interface OrgUser extends Omit<UserProfile, 'role'> {
+  role: BuysideRole;
   org_id?: string;
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const ROLE_LABELS: Record<Role, string> = {
-  super_admin: "Super Admin",
-  admin: "Admin",
-  portfolio_manager: "Portfolio Manager",
-  analyst: "Analyst",
-  trader: "Trader",
-  compliance_officer: "Compliance Officer",
-  operations: "Operations",
-  viewer: "Viewer",
-};
+const ROLE_LABELS = BUYSIDE_ROLE_LABELS;
 
-const ROLE_COLORS: Record<Role, { bg: string; text: string }> = {
-  super_admin: { bg: "rgba(197,165,114,0.15)", text: "#C5A572" },
-  admin: { bg: "rgba(197,165,114,0.1)", text: "#B08A52" },
-  portfolio_manager: { bg: "rgba(59,130,246,0.15)", text: "#60A5FA" },
-  analyst: { bg: "rgba(139,92,246,0.15)", text: "#A78BFA" },
-  trader: { bg: "rgba(34,197,94,0.15)", text: "#4ADE80" },
-  compliance_officer: { bg: "rgba(245,158,11,0.15)", text: "#FCD34D" },
-  operations: { bg: "rgba(20,184,166,0.15)", text: "#2DD4BF" },
-  viewer: { bg: "rgba(148,163,184,0.1)", text: "#94A3B8" },
+const ROLE_COLORS: Record<BuysideRole, { bg: string; text: string }> = {
+  [BuysideRole.MASTER]:            { bg: "rgba(197,165,114,0.15)", text: "#C5A572" },
+  [BuysideRole.COMPLIANCE]:        { bg: "rgba(245,158,11,0.15)",  text: "#FCD34D" },
+  [BuysideRole.PORTFOLIO_MANAGER]: { bg: "rgba(59,130,246,0.15)",  text: "#60A5FA" },
+  [BuysideRole.ANALYST]:           { bg: "rgba(139,92,246,0.15)",  text: "#A78BFA" },
+  [BuysideRole.OPERATIONS]:        { bg: "rgba(20,184,166,0.15)",  text: "#2DD4BF" },
 };
 
 // ─── Add User Schema ──────────────────────────────────────────────────────────
@@ -67,14 +56,11 @@ const addUserSchema = z.object({
   full_name: z.string().min(2, "Name must be at least 2 characters"),
   email: z.string().email("Please enter a valid email address"),
   role: z.enum([
-    "super_admin",
-    "admin",
-    "portfolio_manager",
-    "analyst",
-    "trader",
-    "compliance_officer",
-    "operations",
-    "viewer",
+    BuysideRole.MASTER,
+    BuysideRole.COMPLIANCE,
+    BuysideRole.PORTFOLIO_MANAGER,
+    BuysideRole.ANALYST,
+    BuysideRole.OPERATIONS,
   ] as const),
 });
 
@@ -82,7 +68,7 @@ type AddUserFormData = z.infer<typeof addUserSchema>;
 
 // ─── Role Badge ───────────────────────────────────────────────────────────────
 
-function RoleBadge({ role }: { role: Role }) {
+function RoleBadge({ role }: { role: BuysideRole }) {
   const colors = ROLE_COLORS[role];
   return (
     <span
@@ -123,12 +109,12 @@ function RoleSelect({
   onChange,
   disabled,
 }: {
-  value: Role;
-  onChange: (role: Role) => void;
+  value: BuysideRole;
+  onChange: (role: BuysideRole) => void;
   disabled?: boolean;
 }) {
   return (
-    <Select.Root value={value} onValueChange={(v) => onChange(v as Role)} disabled={disabled}>
+    <Select.Root value={value} onValueChange={(v) => onChange(v as BuysideRole)} disabled={disabled}>
       <Select.Trigger
         className="flex items-center gap-1.5 rounded px-2 py-1 text-sm outline-none transition-colors"
         style={{
@@ -153,7 +139,7 @@ function RoleSelect({
           sideOffset={4}
         >
           <Select.Viewport className="p-1">
-            {(Object.keys(ROLE_LABELS) as Role[]).map((role) => (
+            {(Object.keys(ROLE_LABELS) as BuysideRole[]).map((role) => (
               <Select.Item
                 key={role}
                 value={role}
@@ -194,7 +180,7 @@ function AddUserModal({
     formState: { errors, isSubmitting },
   } = useForm<AddUserFormData>({
     resolver: zodResolver(addUserSchema),
-    defaultValues: { role: "viewer" },
+    defaultValues: { role: BuysideRole.ANALYST },
   });
 
   const supabase = createClient();
@@ -341,7 +327,7 @@ function AddUserModal({
               </label>
               <Select.Root
                 value={selectedRole}
-                onValueChange={(v) => setValue("role", v as Role)}
+                onValueChange={(v) => setValue("role", v as BuysideRole)}
               >
                 <Select.Trigger
                   className="flex w-full items-center justify-between rounded-md px-3 py-2 text-sm outline-none"
@@ -367,7 +353,7 @@ function AddUserModal({
                     sideOffset={4}
                   >
                     <Select.Viewport className="p-1">
-                      {(Object.keys(ROLE_LABELS) as Role[]).map((role) => (
+                      {(Object.keys(ROLE_LABELS) as BuysideRole[]).map((role) => (
                         <Select.Item
                           key={role}
                           value={role}
@@ -465,7 +451,7 @@ export default function UsersPage() {
           id: p.id,
           email: p.email ?? "",
           full_name: p.full_name ?? "",
-          role: (p.roles?.name ?? "viewer") as Role,
+          role: (p.roles?.slug ?? BuysideRole.ANALYST) as BuysideRole,
           fund_access: p.fund_access ?? [],
           is_active: p.is_active ?? true,
           last_login: p.last_login ?? null,
@@ -484,7 +470,7 @@ export default function UsersPage() {
     fetchUsers();
   }, [fetchUsers]);
 
-  async function handleRoleChange(userId: string, role: Role) {
+  async function handleRoleChange(userId: string, role: BuysideRole) {
     setSavingRoleFor(userId);
     // Optimistic update
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));

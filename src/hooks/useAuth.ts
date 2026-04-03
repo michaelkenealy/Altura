@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useAuthStore } from "@/stores/authStore";
-import type { Role } from "@/config/permissions";
+import { BuysideRole, OrgType } from "@/types/auth";
 import type { UserProfile } from "@/types/user";
 
 export function useAuth() {
@@ -16,6 +16,8 @@ export function useAuth() {
     setUser,
     setUserProfile,
     setUserRole,
+    setOrgType,
+    setIsSuperadmin,
     setIsLoading,
     reset,
   } = useAuthStore();
@@ -60,8 +62,11 @@ export function useAuth() {
         .select(
           `
           *,
+          organizations (
+            org_type
+          ),
           roles (
-            name,
+            slug,
             permissions
           )
         `
@@ -70,25 +75,37 @@ export function useAuth() {
         .single();
 
       if (profile) {
-        const roleName = (profile as any).roles?.name as Role | undefined;
+        const raw = profile as any;
+        // Role slug from the DB — maps directly to BuysideRole values.
+        const roleSlug = raw.roles?.slug as BuysideRole | undefined;
+        // Superadmin flag from user_profiles.is_superadmin
+        const isSuperadmin = raw.is_superadmin === true;
+        // Org type from the joined organizations row
+        const orgType = raw.organizations?.org_type as OrgType | undefined;
+
         const userProfile: UserProfile = {
           id: profile.id,
-          email: profile.email ?? "",
-          full_name: profile.full_name ?? "",
-          role: roleName ?? "viewer",
-          fund_access: (profile as any).fund_access ?? [],
-          is_active: (profile as any).is_active ?? true,
-          last_login: (profile as any).last_login ?? null,
-          created_at: profile.created_at ?? "",
-          updated_at: profile.updated_at ?? "",
-          avatar_url: (profile as any).avatar_url ?? undefined,
-          phone: (profile as any).phone ?? undefined,
-          department: (profile as any).department ?? undefined,
-          title: (profile as any).title ?? undefined,
+          email: raw.email ?? "",
+          full_name: raw.full_name ?? "",
+          role: roleSlug ?? BuysideRole.ANALYST,
+          fund_access: raw.fund_access ?? [],
+          is_active: raw.is_active ?? true,
+          last_login: raw.last_login ?? null,
+          created_at: raw.created_at ?? "",
+          updated_at: raw.updated_at ?? "",
+          avatar_url: raw.avatar_url ?? undefined,
+          phone: raw.phone ?? undefined,
+          department: raw.department ?? undefined,
+          title: raw.title ?? undefined,
+          org_id: raw.org_id ?? undefined,
+          org_type: orgType,
+          is_superadmin: isSuperadmin,
         };
 
         setUserProfile(userProfile);
-        if (roleName) setUserRole(roleName);
+        setIsSuperadmin(isSuperadmin);
+        if (orgType) setOrgType(orgType);
+        if (roleSlug) setUserRole(roleSlug);
       }
 
       setIsLoading(false);
