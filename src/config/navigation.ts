@@ -10,13 +10,19 @@ import {
   LineChart,
   type LucideIcon,
 } from "lucide-react";
+import { BuysideRole } from "@/types/auth";
 
 interface NavItem {
   label: string;
   href: string;
   icon: LucideIcon;
   badge?: string;
-  roles?: string[];
+  /**
+   * Role slugs that can see this nav item.
+   * Omit to show to all authenticated users.
+   * Superadmin always sees all items regardless of this list.
+   */
+  roles?: BuysideRole[];
 }
 
 interface NavGroup {
@@ -87,7 +93,7 @@ export const navigationConfig: NavGroup[] = [
         label: "Users & Roles",
         href: "/dashboard/settings/users",
         icon: Users,
-        roles: ["admin", "super_admin"],
+        roles: [BuysideRole.MASTER],
       },
     ],
   },
