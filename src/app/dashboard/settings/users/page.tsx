@@ -194,7 +194,9 @@ function AddUserModal({
     // which requires the service-role key on a secure server action.
     // Here we demonstrate the client-side call pattern.
     try {
-      const { error } = await supabase.rpc("invite_org_user", {
+      // database.types.ts is a placeholder; cast until supabase gen types is run
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase as any).rpc("invite_org_user", {
         p_email: data.email,
         p_full_name: data.full_name,
         p_role: data.role,
@@ -476,7 +478,9 @@ export default function UsersPage() {
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
 
     try {
-      await supabase
+      // database.types.ts is a placeholder; cast until supabase gen types is run
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (supabase as any)
         .from("user_profiles")
         .update({ role_id: role })
         .eq("id", userId);
@@ -494,7 +498,9 @@ export default function UsersPage() {
     );
 
     try {
-      await supabase
+      // database.types.ts is a placeholder; cast until supabase gen types is run
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (supabase as any)
         .from("user_profiles")
         .update({ is_active: newState })
         .eq("id", userId);
