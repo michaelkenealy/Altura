@@ -56,16 +56,17 @@ export interface Holding {
   quantity: number;
   avg_cost_local: number;
   avg_cost_nzd: number;
-  last_price: number;      // last close price
-  prior_close: number;     // prior day close — drives daily P&L
+  last_price: number;      // current live / intraday price
+  last_close: number;      // official close of the previous trading session (intraday baseline)
+  prior_close: number;     // T-2 prior day close (kept for backward compat; equals last_close when not intraday)
   market_value_local: number;
   market_value_nzd: number;
   weight_pct: number;
   fx_rate: number;
   pnl_local: number;       // total unrealised P&L vs avg_cost (local ccy)
   pnl_pct: number;         // total unrealised P&L % vs avg_cost
-  daily_pnl_local: number; // daily P&L vs prior_close (local ccy)
-  daily_pnl_pct: number;   // daily P&L % vs prior_close
+  daily_pnl_local: number; // intraday P&L vs last_close (local ccy)
+  daily_pnl_pct: number;   // intraday P&L % vs last_close
   as_of_date: string;
 }
 
@@ -265,8 +266,8 @@ function mkHolding(
   security_id: string,
   quantity: number,
   avg_cost_local: number,
-  last_price: number,
-  prior_close: number,       // prior day close price — drives daily P&L
+  last_price: number,        // current live / intraday price
+  last_close: number,        // previous session's official close (intraday baseline)
   fx_rate: number,           // local to NZD (how many NZD per 1 local unit)
   total_aum_nzd: number,
 ): Holding {
@@ -275,8 +276,8 @@ function mkHolding(
   const avg_cost_nzd = avg_cost_local * fx_rate;
   const pnl_local = (last_price - avg_cost_local) * quantity;
   const pnl_pct = ((last_price - avg_cost_local) / avg_cost_local) * 100;
-  const daily_pnl_local = (last_price - prior_close) * quantity;
-  const daily_pnl_pct = prior_close > 0 ? ((last_price - prior_close) / prior_close) * 100 : 0;
+  const daily_pnl_local = (last_price - last_close) * quantity;
+  const daily_pnl_pct = last_close > 0 ? ((last_price - last_close) / last_close) * 100 : 0;
   const weight_pct = (market_value_nzd / total_aum_nzd) * 100;
 
   return {
@@ -288,7 +289,8 @@ function mkHolding(
     avg_cost_local,
     avg_cost_nzd,
     last_price,
-    prior_close,
+    last_close,
+    prior_close: last_close,  // kept for backward compat
     market_value_local,
     market_value_nzd,
     weight_pct,

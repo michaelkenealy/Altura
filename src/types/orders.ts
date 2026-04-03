@@ -113,6 +113,10 @@ export interface OmsOrder {
 
   source: OmsOrderSource;
   notes?: string;
+
+  // Fund of Funds routing — set at order creation based on security's holding type
+  holding_type?: HoldingType;
+  routing?: OrderRoutingResult;
 }
 
 // ─── Compliance Rules Engine ──────────────────────────────────────────────────

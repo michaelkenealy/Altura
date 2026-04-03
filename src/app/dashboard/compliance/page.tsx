@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
   Download, Play, ChevronDown, ChevronRight, Shield, AlertTriangle, XCircle,
   CheckCircle2, Clock, Plus, Trash2, ToggleLeft, ToggleRight,
+  Send, Layers, GitBranch, Building2, Package,
 } from "lucide-react";
 import { Tabs } from "@/components/ui/Tabs";
 import {
@@ -21,9 +22,13 @@ import {
   COMPLIANCE_ENGINE_RULES,
   INVESTABLE_UNIVERSES,
   getPendingComplianceOrders,
+  getApprovedOrders,
   FUND_AUM,
+  FUND_FULL,
+  FUND_SHORT,
+  BROKERS,
 } from "@/lib/oms-mock-data";
-import type { OmsOrder, ComplianceEngineRule, InvestableUniverse } from "@/types/orders";
+import type { OmsOrder, ComplianceEngineRule, InvestableUniverse, OrderDestination } from "@/types/orders";
 
 // ─── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -306,223 +311,235 @@ function RulesTab() {
 
 // ─── Tab 3: Order Queue ────────────────────────────────────────────────────────
 
+// Helper: resolve the routing destination for an order
+function getOrderDest(o: OmsOrder): OrderDestination {
+  if (o.routing?.destination) return o.routing.destination;
+  if (o.holding_type === "INTERNAL_FUND") return "operations";
+  if (o.holding_type === "EXTERNAL_FUND") return "back_office";
+  return "broker";
+}
+
+function DestBadge({ dest }: { dest: OrderDestination }) {
+  if (dest === "broker")
+    return <span className="flex items-center gap-1 text-xs" style={{ color: "var(--status-info)" }}><Send className="h-3 w-3" /> Broker</span>;
+  if (dest === "operations")
+    return <span className="flex items-center gap-1 text-xs" style={{ color: "var(--altura-gold)" }}><Building2 className="h-3 w-3" /> Operations</span>;
+  return <span className="flex items-center gap-1 text-xs" style={{ color: "var(--altura-text-secondary)" }}><Package className="h-3 w-3" /> Back Office</span>;
+}
+
+const BROKER_NAMES = BROKERS.map((b) => b.name);
+
+type ExecGroup = {
+  key: string;
+  type: "parent" | "single";
+  ticker: string;
+  name: string;
+  orders: OmsOrder[];
+  totalQty: number;
+  totalValue: number;
+  side: string;
+  funds: string[];
+  destination: OrderDestination;
+};
+
 function OrderQueueTab() {
-  const [orders, setOrders] = useState<OmsOrder[]>(getPendingComplianceOrders());
+  // ── State ──────────────────────────────────────────────────────────────────
+  const [allOrders, setAllOrders] = useState<OmsOrder[]>(() => [
+    ...getPendingComplianceOrders(),
+    ...getApprovedOrders(),
+  ]);
+  const [aggregateEnabled, setAggregateEnabled] = useState(true);
+  const [splitTickers, setSplitTickers] = useState<Set<string>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [brokerSel, setBrokerSel] = useState<Record<string, string>>({});
+  const [bulkBroker, setBulkBroker] = useState("");
+  const [expandedParents, setExpandedParents] = useState<Set<string>>(new Set());
+
+  // Compliance review state
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [reviewNotes, setReviewNotes] = useState("");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedReviewId, setExpandedReviewId] = useState<string | null>(null);
 
-  const FUND_LABELS: Record<string, string> = {
-    "f-nzg": "NZ Growth Fund",
-    "f-pif": "Pacific Income Fund",
-    "f-ghf": "Global Hedge Fund",
-  };
+  // ── Computed ───────────────────────────────────────────────────────────────
+  const pendingOrders = allOrders.filter((o) => o.status === "pending_compliance");
+  const approvedOrders = allOrders.filter((o) => o.status === "approved");
+  const reviewedOrders = allOrders.filter(
+    (o) => o.status !== "pending_compliance" && o.status !== "approved"
+      && o.compliance_result?.reviewer_decision !== undefined
+  );
 
-  const handleDecision = (orderId: string, decision: "approved" | "rejected") => {
-    setOrders((prev) => prev.map((o) => {
-      if (o.id !== orderId) return o;
-      return {
-        ...o,
-        status: decision === "approved" ? "approved" : "rejected",
-        compliance_result: o.compliance_result ? {
-          ...o.compliance_result,
-          reviewer_name: "Sarah Chen",
-          reviewer_id: "user-sc-001",
-          reviewed_at: new Date().toISOString(),
-          reviewer_decision: decision,
-          reviewer_notes: reviewNotes || undefined,
-        } : o.compliance_result,
-      };
-    }));
+  const executionGroups = useMemo((): ExecGroup[] => {
+    const grouped = new Map<string, OmsOrder[]>();
+    for (const o of approvedOrders) {
+      if (!grouped.has(o.security_ticker)) grouped.set(o.security_ticker, []);
+      grouped.get(o.security_ticker)!.push(o);
+    }
+    const result: ExecGroup[] = [];
+    Array.from(grouped.entries()).forEach(([ticker, orders]) => {
+      const makeParent = aggregateEnabled && orders.length > 1 && !splitTickers.has(ticker);
+      if (makeParent) {
+        const sides = Array.from(new Set(orders.map((o: OmsOrder) => o.side)));
+        const funds = Array.from(new Set(orders.map((o: OmsOrder) => o.fund_id)));
+        const dest = getOrderDest(orders[0]);
+        result.push({
+          key: `parent-${ticker}`,
+          type: "parent",
+          ticker,
+          name: orders[0].security_name,
+          orders,
+          totalQty: orders.reduce((s: number, o: OmsOrder) => s + o.quantity, 0),
+          totalValue: orders.reduce((s: number, o: OmsOrder) => s + o.estimated_value_nzd, 0),
+          side: sides.length === 1 ? sides[0] : "mixed",
+          funds,
+          destination: dest,
+        });
+      } else {
+        orders.forEach((o: OmsOrder) => {
+          result.push({
+            key: o.id,
+            type: "single",
+            ticker,
+            name: o.security_name,
+            orders: [o],
+            totalQty: o.quantity,
+            totalValue: o.estimated_value_nzd,
+            side: o.side,
+            funds: [o.fund_id],
+            destination: getOrderDest(o),
+          });
+        });
+      }
+    });
+    return result;
+  }, [approvedOrders, aggregateEnabled, splitTickers]);
+
+  // ── Selection ──────────────────────────────────────────────────────────────
+  const allApprovedIds = approvedOrders.map((o) => o.id);
+  const allSelected = allApprovedIds.length > 0 && allApprovedIds.every((id) => selectedIds.has(id));
+  const someSelected = selectedIds.size > 0;
+
+  function toggleSelectAll() {
+    setSelectedIds(allSelected ? new Set() : new Set(allApprovedIds));
+  }
+  function toggleGroup(g: ExecGroup) {
+    const ids = g.orders.map((o) => o.id);
+    const allIn = ids.every((id) => selectedIds.has(id));
+    const next = new Set(selectedIds);
+    if (allIn) ids.forEach((id) => next.delete(id));
+    else ids.forEach((id) => next.add(id));
+    setSelectedIds(next);
+  }
+
+  // ── Routing ────────────────────────────────────────────────────────────────
+  function routeOrders(orderIds: string[], broker?: string) {
+    const ts = new Date().toISOString();
+    setAllOrders((prev) =>
+      prev.map((o) => {
+        if (!orderIds.includes(o.id)) return o;
+        const dest = getOrderDest(o);
+        return {
+          ...o,
+          status: "sent_to_broker" as const,
+          broker: broker ?? (dest === "operations" ? "Operations Team" : dest === "back_office" ? "Back Office" : o.broker),
+          sent_to_broker_at: ts,
+        };
+      })
+    );
+    const next = new Set(selectedIds);
+    orderIds.forEach((id) => next.delete(id));
+    setSelectedIds(next);
+  }
+
+  // ── Compliance review ──────────────────────────────────────────────────────
+  function handleDecision(orderId: string, decision: "approved" | "rejected") {
+    setAllOrders((prev) =>
+      prev.map((o) => {
+        if (o.id !== orderId) return o;
+        return {
+          ...o,
+          status: decision === "approved" ? ("approved" as const) : ("rejected" as const),
+          compliance_result: o.compliance_result
+            ? {
+                ...o.compliance_result,
+                reviewer_name: "Sarah Chen",
+                reviewer_id: "user-sc-001",
+                reviewed_at: new Date().toISOString(),
+                reviewer_decision: decision,
+                reviewer_notes: reviewNotes || undefined,
+              }
+            : o.compliance_result,
+        };
+      })
+    );
     setReviewingId(null);
     setReviewNotes("");
-  };
+  }
 
-  const pendingOrders = orders.filter((o) => o.status === "pending_compliance");
-  const reviewedOrders = orders.filter((o) => o.status !== "pending_compliance");
-
-  const OrderRow = ({ o, i, total }: { o: OmsOrder; i: number; total: number }) => {
-    const cr = o.compliance_result;
-    const isExpanded = expandedId === o.id;
-    const isReviewing = reviewingId === o.id;
-    const isPending = o.status === "pending_compliance";
-
+  // ── Helpers ────────────────────────────────────────────────────────────────
+  function BrokerCell({ rowKey, dest, orderIds }: { rowKey: string; dest: OrderDestination; orderIds: string[] }) {
+    if (dest === "operations") {
+      return (
+        <button onClick={() => routeOrders(orderIds)}
+          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium border whitespace-nowrap"
+          style={{ borderColor: "rgba(197,165,114,0.3)", color: "var(--altura-gold)", backgroundColor: "rgba(197,165,114,0.08)" }}>
+          <Building2 className="h-3 w-3" /> Route to Operations
+        </button>
+      );
+    }
+    if (dest === "back_office") {
+      return (
+        <button onClick={() => routeOrders(orderIds)}
+          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium border whitespace-nowrap"
+          style={{ borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)", backgroundColor: "rgba(255,255,255,0.04)" }}>
+          <Package className="h-3 w-3" /> Route to Back Office
+        </button>
+      );
+    }
+    const sel = brokerSel[rowKey] ?? "";
     return (
-      <>
-        <tr key={o.id}
-          className="cursor-pointer hover:bg-white/[0.02] transition-colors"
+      <div className="flex items-center gap-1.5">
+        <select value={sel}
+          onChange={(e) => setBrokerSel((prev) => ({ ...prev, [rowKey]: e.target.value }))}
+          className="rounded border px-1.5 py-1 text-xs"
+          style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}>
+          <option value="">Select broker…</option>
+          {BROKER_NAMES.map((b) => <option key={b} value={b}>{b}</option>)}
+        </select>
+        <button disabled={!sel}
+          onClick={() => routeOrders(orderIds, sel)}
+          className="flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-opacity whitespace-nowrap"
           style={{
-            borderBottom: (!isExpanded && !isReviewing && i < total - 1) ? `1px solid var(--altura-border)` : undefined,
-            backgroundColor: isPending ? "rgba(245,158,11,0.02)" : undefined,
-          }}
-          onClick={() => { if (!isReviewing) setExpandedId(isExpanded ? null : o.id); }}>
-          <td className="px-5 py-3">
-            {isExpanded ? <ChevronDown className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />
-              : <ChevronRight className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />}
-          </td>
-          <td className="px-5 py-3 font-mono text-xs font-medium" style={{ color: "var(--altura-gold)" }}>{o.id}</td>
-          <td className="px-5 py-3 text-xs" style={{ color: "var(--altura-text-muted)" }}>{FUND_LABELS[o.fund_id] ?? o.fund_id}</td>
-          <td className="px-5 py-3">
-            <div className="font-mono font-medium text-xs" style={{ color: "var(--altura-text-primary)" }}>{o.security_ticker}</div>
-            <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{o.security_name}</div>
-          </td>
-          <td className="px-5 py-3">
-            <span className="rounded-full px-2 py-0.5 text-xs font-semibold uppercase"
-              style={{
-                backgroundColor: o.side === "buy" ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)",
-                color: o.side === "buy" ? "var(--status-positive)" : "var(--status-negative)",
-              }}>
-              {o.side}
-            </span>
-          </td>
-          <td className="px-5 py-3 text-xs" style={{ color: "var(--altura-text-secondary)" }}>{o.quantity.toLocaleString()}</td>
-          <td className="px-5 py-3 text-xs font-medium" style={{ color: "var(--altura-gold)" }}>{formatNZD(o.estimated_value_nzd, true)}</td>
-          <td className="px-5 py-3 text-xs" style={{ color: "var(--altura-text-muted)" }}>
-            {o.submitted_at ? new Date(o.submitted_at).toLocaleTimeString("en-NZ", { hour: "2-digit", minute: "2-digit" }) : "—"}
-          </td>
-          <td className="px-5 py-3">
-            {isPending ? (
-              <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium w-fit"
-                style={{ backgroundColor: "rgba(245,158,11,0.12)", color: "var(--status-warning)" }}>
-                <Clock className="h-3 w-3" /> Awaiting review
-              </span>
-            ) : o.compliance_result?.reviewer_decision === "approved" ? (
-              <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium w-fit"
-                style={{ backgroundColor: "rgba(34,197,94,0.1)", color: "var(--status-positive)" }}>
-                <CheckCircle2 className="h-3 w-3" /> Approved
-              </span>
-            ) : (
-              <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium w-fit"
-                style={{ backgroundColor: "rgba(239,68,68,0.12)", color: "var(--status-negative)" }}>
-                <XCircle className="h-3 w-3" /> Rejected
-              </span>
-            )}
-          </td>
-          <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
-            {isPending && (
-              isReviewing ? (
-                <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>↓ reviewing</span>
-              ) : (
-                <button onClick={() => { setReviewingId(o.id); setExpandedId(null); }}
-                  className="rounded-md px-2.5 py-1 text-xs font-medium border"
-                  style={{ borderColor: "var(--altura-gold-muted)", color: "var(--altura-gold)", backgroundColor: "rgba(197,165,114,0.08)" }}>
-                  Review
-                </button>
-              )
-            )}
-          </td>
-        </tr>
-
-        {/* Expanded detail */}
-        {isExpanded && (
-          <tr key={`${o.id}-detail`} style={{ borderBottom: i < total - 1 ? `1px solid var(--altura-border)` : undefined }}>
-            <td colSpan={10} className="px-5 py-4" style={{ backgroundColor: "var(--altura-navy-elevated)" }}>
-              <div className="text-xs space-y-3">
-                <div>
-                  <span className="font-medium" style={{ color: "var(--altura-text-secondary)" }}>Rules triggered:</span>
-                  <div className="mt-1 space-y-1.5">
-                    {cr?.rules_triggered.map((t) => (
-                      <div key={t.rule_id} className="flex items-start gap-2">
-                        {t.action === "reject"
-                          ? <XCircle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" style={{ color: "var(--status-negative)" }} />
-                          : <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" style={{ color: "var(--status-warning)" }} />}
-                        <div>
-                          <span className="font-medium" style={{ color: "var(--altura-text-primary)" }}>{t.rule_name}</span>
-                          <span className="ml-2" style={{ color: "var(--altura-text-muted)" }}>{t.reason}</span>
-                        </div>
-                      </div>
-                    ))}
-                    {(!cr?.rules_triggered.length) && (
-                      <span style={{ color: "var(--altura-text-muted)" }}>No rules triggered</span>
-                    )}
-                  </div>
-                </div>
-                {o.notes && (
-                  <div>
-                    <span className="font-medium" style={{ color: "var(--altura-text-secondary)" }}>PM notes: </span>
-                    <span className="italic" style={{ color: "var(--altura-text-muted)" }}>"{o.notes}"</span>
-                  </div>
-                )}
-                {cr?.reviewer_notes && (
-                  <div>
-                    <span className="font-medium" style={{ color: "var(--altura-text-secondary)" }}>Review notes: </span>
-                    <span className="italic" style={{ color: "var(--altura-text-muted)" }}>"{cr.reviewer_notes}"</span>
-                  </div>
-                )}
-              </div>
-            </td>
-          </tr>
-        )}
-
-        {/* Review panel */}
-        {isReviewing && (
-          <tr key={`${o.id}-review`} style={{ borderBottom: i < total - 1 ? `1px solid var(--altura-border)` : undefined }}>
-            <td colSpan={10} className="px-5 py-4" style={{ backgroundColor: "rgba(197,165,114,0.04)", borderLeft: "3px solid var(--altura-gold-muted)" }}>
-              <div className="text-xs space-y-3">
-                <div className="font-medium" style={{ color: "var(--altura-text-primary)" }}>
-                  Reviewing {o.id} — {o.security_ticker} {o.side.toUpperCase()} {o.quantity.toLocaleString()} @ {formatNZD(o.estimated_value_nzd, true)}
-                </div>
-                <div className="space-y-1">
-                  {cr?.rules_triggered.map((t) => (
-                    <div key={t.rule_id} className="flex items-start gap-2">
-                      {t.action === "reject"
-                        ? <XCircle className="h-3.5 w-3.5 mt-0.5" style={{ color: "var(--status-negative)" }} />
-                        : <AlertTriangle className="h-3.5 w-3.5 mt-0.5" style={{ color: "var(--status-warning)" }} />}
-                      <span style={{ color: "var(--altura-text-muted)" }}>{t.rule_name}: {t.reason}</span>
-                    </div>
-                  ))}
-                </div>
-                <div>
-                  <label className="block mb-1" style={{ color: "var(--altura-text-secondary)" }}>Review notes (optional)</label>
-                  <textarea rows={2}
-                    className="w-full rounded-md border px-3 py-2 text-sm resize-none"
-                    style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }}
-                    value={reviewNotes}
-                    onChange={(e) => setReviewNotes(e.target.value)}
-                    placeholder="Enter rationale for approval or rejection…"
-                  />
-                </div>
-                <div className="flex items-center gap-3">
-                  <button onClick={() => handleDecision(o.id, "approved")}
-                    className="flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-medium"
-                    style={{ backgroundColor: "rgba(34,197,94,0.15)", color: "var(--status-positive)", border: "1px solid rgba(34,197,94,0.3)" }}>
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Approve Order
-                  </button>
-                  <button onClick={() => handleDecision(o.id, "rejected")}
-                    className="flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-medium"
-                    style={{ backgroundColor: "rgba(239,68,68,0.12)", color: "var(--status-negative)", border: "1px solid rgba(239,68,68,0.25)" }}>
-                    <XCircle className="h-3.5 w-3.5" />
-                    Reject Order
-                  </button>
-                  <button onClick={() => { setReviewingId(null); setReviewNotes(""); }}
-                    className="text-sm" style={{ color: "var(--altura-text-muted)" }}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            </td>
-          </tr>
-        )}
-      </>
+            backgroundColor: "rgba(34,197,94,0.12)",
+            color: "var(--status-positive)",
+            border: "1px solid rgba(34,197,94,0.25)",
+            opacity: sel ? 1 : 0.4,
+          }}>
+          <Send className="h-3 w-3" />
+          {orderIds.length > 1 ? `Route All (${orderIds.length})` : "Route"}
+        </button>
+      </div>
     );
-  };
+  }
 
+  // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      {/* ── Section 1: Compliance Review ─────────────────────────────────── */}
       {pendingOrders.length > 0 && (
         <div className="rounded-lg border px-4 py-3 flex items-center gap-2 text-sm"
           style={{ borderColor: "rgba(245,158,11,0.3)", backgroundColor: "rgba(245,158,11,0.06)", color: "var(--status-warning)" }}>
           <AlertTriangle className="h-4 w-4 flex-shrink-0" />
-          <span><strong>{pendingOrders.length}</strong> order{pendingOrders.length > 1 ? "s" : ""} awaiting compliance review — review promptly to avoid PM blocking.</span>
+          <span>
+            <strong>{pendingOrders.length}</strong> order{pendingOrders.length > 1 ? "s" : ""} awaiting compliance review
+          </span>
         </div>
       )}
 
       <div className="altura-card overflow-hidden">
         <div className="px-5 py-4 border-b" style={{ borderColor: "var(--altura-border)" }}>
-          <h3 className="text-sm font-semibold" style={{ color: "var(--altura-text-primary)" }}>Order Review Queue</h3>
+          <h3 className="text-sm font-semibold" style={{ color: "var(--altura-text-primary)" }}>Compliance Review Queue</h3>
           <p className="text-xs mt-0.5" style={{ color: "var(--altura-text-muted)" }}>
-            Orders escalated by the compliance engine for manual review
+            Orders escalated by the rules engine for manual approval or rejection
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -538,30 +555,371 @@ function OrderQueueTab() {
             <tbody>
               {pendingOrders.length === 0 && reviewedOrders.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="px-5 py-10 text-center text-sm"
-                    style={{ color: "var(--altura-text-muted)" }}>
-                    No orders in the queue
+                  <td colSpan={10} className="px-5 py-10 text-center text-sm" style={{ color: "var(--altura-text-muted)" }}>
+                    No orders awaiting compliance review
                   </td>
                 </tr>
               )}
-              {pendingOrders.length > 0 && (
-                pendingOrders.map((o, i) => (
-                  <OrderRow key={o.id} o={o} i={i} total={pendingOrders.length} />
-                ))
+              {[...pendingOrders, ...reviewedOrders].map((o, i, arr) => {
+                const cr = o.compliance_result;
+                const isExpanded = expandedReviewId === o.id;
+                const isReviewing = reviewingId === o.id;
+                const isPending = o.status === "pending_compliance";
+                return (
+                  <>
+                    <tr key={o.id} className="cursor-pointer hover:bg-white/[0.02] transition-colors"
+                      style={{
+                        borderBottom: (!isExpanded && !isReviewing && i < arr.length - 1) ? `1px solid var(--altura-border)` : undefined,
+                        backgroundColor: isPending ? "rgba(245,158,11,0.02)" : undefined,
+                      }}
+                      onClick={() => { if (!isReviewing) setExpandedReviewId(isExpanded ? null : o.id); }}>
+                      <td className="px-5 py-3 w-8">
+                        {isExpanded
+                          ? <ChevronDown className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />
+                          : <ChevronRight className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />}
+                      </td>
+                      <td className="px-5 py-3 font-mono text-xs font-medium" style={{ color: "var(--altura-gold)" }}>{o.id}</td>
+                      <td className="px-5 py-3 text-xs" style={{ color: "var(--altura-text-muted)" }}>{FUND_FULL[o.fund_id] ?? o.fund_id}</td>
+                      <td className="px-5 py-3">
+                        <div className="font-mono font-medium text-xs" style={{ color: "var(--altura-text-primary)" }}>{o.security_ticker}</div>
+                        <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{o.security_name}</div>
+                      </td>
+                      <td className="px-5 py-3">
+                        <span className="rounded-full px-2 py-0.5 text-xs font-semibold uppercase"
+                          style={{ backgroundColor: o.side === "buy" ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)", color: o.side === "buy" ? "var(--status-positive)" : "var(--status-negative)" }}>
+                          {o.side}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-xs" style={{ color: "var(--altura-text-secondary)" }}>{o.quantity.toLocaleString()}</td>
+                      <td className="px-5 py-3 text-xs font-medium" style={{ color: "var(--altura-gold)" }}>{formatNZD(o.estimated_value_nzd, true)}</td>
+                      <td className="px-5 py-3 text-xs" style={{ color: "var(--altura-text-muted)" }}>
+                        {o.submitted_at ? new Date(o.submitted_at).toLocaleTimeString("en-NZ", { hour: "2-digit", minute: "2-digit" }) : "—"}
+                      </td>
+                      <td className="px-5 py-3">
+                        {isPending ? (
+                          <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium w-fit"
+                            style={{ backgroundColor: "rgba(245,158,11,0.12)", color: "var(--status-warning)" }}>
+                            <Clock className="h-3 w-3" /> Awaiting review
+                          </span>
+                        ) : cr?.reviewer_decision === "approved" ? (
+                          <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium w-fit"
+                            style={{ backgroundColor: "rgba(34,197,94,0.1)", color: "var(--status-positive)" }}>
+                            <CheckCircle2 className="h-3 w-3" /> Approved
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium w-fit"
+                            style={{ backgroundColor: "rgba(239,68,68,0.12)", color: "var(--status-negative)" }}>
+                            <XCircle className="h-3 w-3" /> Rejected
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
+                        {isPending && (isReviewing ? (
+                          <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>↓ reviewing</span>
+                        ) : (
+                          <button onClick={() => { setReviewingId(o.id); setExpandedReviewId(null); }}
+                            className="rounded-md px-2.5 py-1 text-xs font-medium border"
+                            style={{ borderColor: "var(--altura-gold-muted)", color: "var(--altura-gold)", backgroundColor: "rgba(197,165,114,0.08)" }}>
+                            Review
+                          </button>
+                        ))}
+                      </td>
+                    </tr>
+
+                    {isExpanded && (
+                      <tr key={`${o.id}-detail`} style={{ borderBottom: i < arr.length - 1 ? `1px solid var(--altura-border)` : undefined }}>
+                        <td colSpan={10} className="px-5 py-4" style={{ backgroundColor: "var(--altura-navy-elevated)" }}>
+                          <div className="text-xs space-y-2">
+                            <div className="font-medium mb-1" style={{ color: "var(--altura-text-secondary)" }}>Rules triggered:</div>
+                            {cr?.rules_triggered.map((t) => (
+                              <div key={t.rule_id} className="flex items-start gap-2">
+                                {t.action === "reject"
+                                  ? <XCircle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" style={{ color: "var(--status-negative)" }} />
+                                  : <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" style={{ color: "var(--status-warning)" }} />}
+                                <div>
+                                  <span className="font-medium" style={{ color: "var(--altura-text-primary)" }}>{t.rule_name}</span>
+                                  <span className="ml-2" style={{ color: "var(--altura-text-muted)" }}>{t.reason}</span>
+                                </div>
+                              </div>
+                            ))}
+                            {!cr?.rules_triggered.length && <span style={{ color: "var(--altura-text-muted)" }}>No rules triggered</span>}
+                            {o.notes && <div className="pt-1"><span className="font-medium" style={{ color: "var(--altura-text-secondary)" }}>PM notes: </span><span className="italic" style={{ color: "var(--altura-text-muted)" }}>"{o.notes}"</span></div>}
+                            {cr?.reviewer_notes && <div><span className="font-medium" style={{ color: "var(--altura-text-secondary)" }}>Review notes: </span><span className="italic" style={{ color: "var(--altura-text-muted)" }}>"{cr.reviewer_notes}"</span></div>}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {isReviewing && (
+                      <tr key={`${o.id}-review`} style={{ borderBottom: i < arr.length - 1 ? `1px solid var(--altura-border)` : undefined }}>
+                        <td colSpan={10} className="px-5 py-4"
+                          style={{ backgroundColor: "rgba(197,165,114,0.04)", borderLeft: "3px solid var(--altura-gold-muted)" }}>
+                          <div className="text-xs space-y-3">
+                            <div className="font-medium" style={{ color: "var(--altura-text-primary)" }}>
+                              Reviewing {o.id} — {o.security_ticker} {o.side.toUpperCase()} {o.quantity.toLocaleString()} @ {formatNZD(o.estimated_value_nzd, true)}
+                            </div>
+                            <div className="space-y-1">
+                              {cr?.rules_triggered.map((t) => (
+                                <div key={t.rule_id} className="flex items-start gap-2">
+                                  {t.action === "reject"
+                                    ? <XCircle className="h-3.5 w-3.5 mt-0.5" style={{ color: "var(--status-negative)" }} />
+                                    : <AlertTriangle className="h-3.5 w-3.5 mt-0.5" style={{ color: "var(--status-warning)" }} />}
+                                  <span style={{ color: "var(--altura-text-muted)" }}>{t.rule_name}: {t.reason}</span>
+                                </div>
+                              ))}
+                            </div>
+                            <div>
+                              <label className="block mb-1" style={{ color: "var(--altura-text-secondary)" }}>Review notes (optional)</label>
+                              <textarea rows={2} value={reviewNotes} onChange={(e) => setReviewNotes(e.target.value)}
+                                className="w-full rounded-md border px-3 py-2 text-sm resize-none"
+                                style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }}
+                                placeholder="Enter rationale for approval or rejection…" />
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <button onClick={() => handleDecision(o.id, "approved")}
+                                className="flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-medium"
+                                style={{ backgroundColor: "rgba(34,197,94,0.15)", color: "var(--status-positive)", border: "1px solid rgba(34,197,94,0.3)" }}>
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Approve Order
+                              </button>
+                              <button onClick={() => handleDecision(o.id, "rejected")}
+                                className="flex items-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-medium"
+                                style={{ backgroundColor: "rgba(239,68,68,0.12)", color: "var(--status-negative)", border: "1px solid rgba(239,68,68,0.25)" }}>
+                                <XCircle className="h-3.5 w-3.5" /> Reject Order
+                              </button>
+                              <button onClick={() => { setReviewingId(null); setReviewNotes(""); }}
+                                className="text-sm" style={{ color: "var(--altura-text-muted)" }}>Cancel</button>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* ── Section 2: Execution Queue ────────────────────────────────────── */}
+      <div className="altura-card overflow-hidden">
+        <div className="px-5 py-4 border-b flex items-center justify-between gap-4" style={{ borderColor: "var(--altura-border)" }}>
+          <div>
+            <h3 className="text-sm font-semibold" style={{ color: "var(--altura-text-primary)" }}>Execution Queue</h3>
+            <p className="text-xs mt-0.5" style={{ color: "var(--altura-text-muted)" }}>
+              Compliance-approved orders ready to route to broker, operations, or back office
+            </p>
+          </div>
+          {/* Aggregation toggle */}
+          <button onClick={() => setAggregateEnabled((v) => !v)}
+            className="flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium border transition-colors"
+            style={{
+              borderColor: aggregateEnabled ? "var(--altura-gold-muted)" : "var(--altura-border)",
+              color: aggregateEnabled ? "var(--altura-gold)" : "var(--altura-text-muted)",
+              backgroundColor: aggregateEnabled ? "rgba(197,165,114,0.08)" : "transparent",
+            }}>
+            <Layers className="h-3.5 w-3.5" />
+            Aggregate by ticker: {aggregateEnabled ? "On" : "Off"}
+          </button>
+        </div>
+
+        {/* Bulk action bar */}
+        {someSelected && (
+          <div className="px-5 py-2.5 border-b flex items-center gap-3"
+            style={{ borderColor: "var(--altura-border)", backgroundColor: "rgba(59,130,246,0.05)" }}>
+            <span className="text-xs font-medium" style={{ color: "var(--status-info)" }}>
+              {selectedIds.size} order{selectedIds.size > 1 ? "s" : ""} selected
+            </span>
+            <select value={bulkBroker} onChange={(e) => setBulkBroker(e.target.value)}
+              className="rounded border px-1.5 py-1 text-xs"
+              style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}>
+              <option value="">Select broker for all…</option>
+              {BROKER_NAMES.map((b) => <option key={b} value={b}>{b}</option>)}
+            </select>
+            <button disabled={!bulkBroker}
+              onClick={() => { routeOrders(Array.from(selectedIds), bulkBroker); setBulkBroker(""); }}
+              className="flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-opacity"
+              style={{
+                backgroundColor: "rgba(34,197,94,0.12)",
+                color: "var(--status-positive)",
+                border: "1px solid rgba(34,197,94,0.25)",
+                opacity: bulkBroker ? 1 : 0.5,
+              }}>
+              <Send className="h-3 w-3" /> Route Selected
+            </button>
+            <button onClick={() => setSelectedIds(new Set())}
+              className="ml-auto text-xs" style={{ color: "var(--altura-text-muted)" }}>Clear selection</button>
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr style={{ borderBottom: `1px solid var(--altura-border)` }}>
+                <th className="px-4 py-3 w-8">
+                  <input type="checkbox" checked={allSelected}
+                    onChange={toggleSelectAll}
+                    className="rounded"
+                    style={{ accentColor: "var(--altura-gold)" }} />
+                </th>
+                {["Security", "Fund(s)", "Side", "Qty", "Value (NZD)", "Dest.", "Broker / Route", ""].map((h) => (
+                  <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider"
+                    style={{ color: "var(--altura-text-muted)" }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {approvedOrders.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-5 py-10 text-center text-sm" style={{ color: "var(--altura-text-muted)" }}>
+                    No orders in the execution queue — all approved orders have been routed
+                  </td>
+                </tr>
               )}
-              {reviewedOrders.length > 0 && (
-                <>
-                  <tr>
-                    <td colSpan={10} className="px-5 py-2 text-xs font-medium"
-                      style={{ color: "var(--altura-text-muted)", backgroundColor: "rgba(255,255,255,0.02)" }}>
-                      Reviewed this session
-                    </td>
-                  </tr>
-                  {reviewedOrders.map((o, i) => (
-                    <OrderRow key={o.id} o={o} i={i} total={reviewedOrders.length} />
-                  ))}
-                </>
-              )}
+              {executionGroups.map((g) => {
+                const isParent = g.type === "parent";
+                const isExpanded = expandedParents.has(g.key);
+                const groupIds = g.orders.map((o) => o.id);
+                const groupSelected = groupIds.every((id) => selectedIds.has(id));
+
+                return (
+                  <>
+                    {/* Parent / Single row */}
+                    <tr key={g.key}
+                      className="hover:bg-white/[0.02] transition-colors"
+                      style={{
+                        borderBottom: `1px solid var(--altura-border)`,
+                        backgroundColor: isParent ? "rgba(197,165,114,0.03)" : undefined,
+                      }}>
+                      <td className="px-4 py-3 w-8" onClick={(e) => e.stopPropagation()}>
+                        <input type="checkbox" checked={groupSelected}
+                          onChange={() => toggleGroup(g)}
+                          className="rounded"
+                          style={{ accentColor: "var(--altura-gold)" }} />
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          {isParent && (
+                            <button onClick={() => setExpandedParents((prev) => {
+                              const next = new Set(prev);
+                              next.has(g.key) ? next.delete(g.key) : next.add(g.key);
+                              return next;
+                            })}>
+                              {isExpanded
+                                ? <ChevronDown className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />
+                                : <ChevronRight className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />}
+                            </button>
+                          )}
+                          <div>
+                            <span className="font-mono font-semibold text-xs" style={{ color: "var(--altura-text-primary)" }}>{g.ticker}</span>
+                            <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{g.name}</div>
+                          </div>
+                          {isParent && (
+                            <span className="rounded-full px-1.5 py-0.5 text-xs font-medium"
+                              style={{ backgroundColor: "rgba(197,165,114,0.15)", color: "var(--altura-gold)" }}>
+                              {g.orders.length} orders
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {g.funds.map((f) => (
+                          <span key={f} className="inline-block font-mono rounded px-1.5 py-0.5 mr-1 mb-0.5"
+                            style={{ backgroundColor: "rgba(197,165,114,0.1)", color: "var(--altura-gold)" }}>
+                            {FUND_SHORT[f] ?? f}
+                          </span>
+                        ))}
+                      </td>
+                      <td className="px-4 py-3">
+                        {g.side === "mixed" ? (
+                          <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>Mixed</span>
+                        ) : (
+                          <span className="rounded-full px-2 py-0.5 text-xs font-semibold uppercase"
+                            style={{ backgroundColor: g.side === "buy" ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)", color: g.side === "buy" ? "var(--status-positive)" : "var(--status-negative)" }}>
+                            {g.side}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs" style={{ color: "var(--altura-text-secondary)" }}>
+                        {g.totalQty.toLocaleString()}
+                        {isParent && <div style={{ color: "var(--altura-text-muted)" }}>combined</div>}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium" style={{ color: "var(--altura-gold)" }}>
+                        {formatNZD(g.totalValue, true)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <DestBadge dest={g.destination} />
+                      </td>
+                      <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                        <BrokerCell rowKey={g.key} dest={g.destination} orderIds={groupIds} />
+                      </td>
+                      <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                        {isParent && (
+                          <button
+                            onClick={() => setSplitTickers((prev) => { const next = new Set(prev); next.add(g.ticker); return next; })}
+                            className="flex items-center gap-1 rounded px-2 py-1 text-xs border transition-colors"
+                            style={{ borderColor: "var(--altura-border)", color: "var(--altura-text-muted)" }}
+                            title="Disaggregate — route child orders individually">
+                            <GitBranch className="h-3 w-3" /> Split
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+
+                    {/* Expanded child rows */}
+                    {isParent && isExpanded && (
+                      <tr key={`${g.key}-children`} style={{ borderBottom: `1px solid var(--altura-border)` }}>
+                        <td colSpan={9} className="px-0 py-0" style={{ backgroundColor: "var(--altura-navy-elevated)" }}>
+                          <table className="w-full text-xs">
+                            <tbody>
+                              {g.orders.map((o) => {
+                                const childDest = getOrderDest(o);
+                                const childSel = selectedIds.has(o.id);
+                                return (
+                                  <tr key={o.id} style={{ borderBottom: `1px solid rgba(255,255,255,0.04)` }}>
+                                    <td className="pl-16 pr-4 py-2.5 w-8">
+                                      <input type="checkbox" checked={childSel}
+                                        onChange={() => {
+                                          const next = new Set(selectedIds);
+                                          childSel ? next.delete(o.id) : next.add(o.id);
+                                          setSelectedIds(next);
+                                        }}
+                                        style={{ accentColor: "var(--altura-gold)" }} />
+                                    </td>
+                                    <td className="px-4 py-2.5">
+                                      <span className="font-mono text-xs" style={{ color: "var(--altura-text-muted)" }}>{o.id}</span>
+                                      {o.notes && <div className="text-xs italic mt-0.5" style={{ color: "var(--altura-text-muted)", maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.notes}</div>}
+                                    </td>
+                                    <td className="px-4 py-2.5">
+                                      <span className="font-mono rounded px-1.5 py-0.5"
+                                        style={{ backgroundColor: "rgba(197,165,114,0.1)", color: "var(--altura-gold)" }}>
+                                        {FUND_SHORT[o.fund_id] ?? o.fund_id}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-2.5">
+                                      <span className="rounded-full px-2 py-0.5 text-xs font-semibold uppercase"
+                                        style={{ backgroundColor: o.side === "buy" ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)", color: o.side === "buy" ? "var(--status-positive)" : "var(--status-negative)" }}>
+                                        {o.side}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-2.5" style={{ color: "var(--altura-text-secondary)" }}>{o.quantity.toLocaleString()}</td>
+                                    <td className="px-4 py-2.5" style={{ color: "var(--altura-gold)" }}>{formatNZD(o.estimated_value_nzd, true)}</td>
+                                    <td className="px-4 py-2.5"><DestBadge dest={childDest} /></td>
+                                    <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
+                                      <BrokerCell rowKey={o.id} dest={childDest} orderIds={[o.id]} />
+                                    </td>
+                                    <td />
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </td>
+                      </tr>
+                    )}
+                  </>
+                );
+              })}
             </tbody>
           </table>
         </div>

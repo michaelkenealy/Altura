@@ -28,6 +28,129 @@ export const FUND_AUM: Record<string, number> = {
   "f-ghf": 62_100_000,
 };
 
+// ─── Broker Configuration ─────────────────────────────────────────────────────
+
+export interface BrokerConfig {
+  id: string;
+  name: string;
+  code: string;
+  exchanges: string[];
+  connectivity: string;
+  status: "active" | "inactive" | "testing";
+  contact_name: string;
+  contact_email: string;
+  default_for_exchanges?: string[];
+}
+
+export const BROKERS: BrokerConfig[] = [
+  {
+    id: "forsyth-barr",
+    name: "Forsyth Barr",
+    code: "FB",
+    exchanges: ["NZX"],
+    connectivity: "FIX 4.4",
+    status: "active",
+    contact_name: "Mark Williams",
+    contact_email: "mwilliams@forsythbarr.co.nz",
+    default_for_exchanges: ["NZX"],
+  },
+  {
+    id: "jarden",
+    name: "Jarden Securities",
+    code: "JAR",
+    exchanges: ["NZX", "ASX"],
+    connectivity: "FIX 4.4",
+    status: "active",
+    contact_name: "Sophie Turner",
+    contact_email: "sturner@jarden.co.nz",
+  },
+  {
+    id: "craigs",
+    name: "Craigs Investment Partners",
+    code: "CIP",
+    exchanges: ["NZX"],
+    connectivity: "Manual",
+    status: "active",
+    contact_name: "David Park",
+    contact_email: "dpark@craigs.co.nz",
+  },
+  {
+    id: "anz-markets",
+    name: "ANZ Markets",
+    code: "ANZ",
+    exchanges: ["NZX", "ASX", "Fixed Income"],
+    connectivity: "Bloomberg EMSX",
+    status: "active",
+    contact_name: "Lisa Chen",
+    contact_email: "lchen@anz.com",
+    default_for_exchanges: ["Fixed Income"],
+  },
+  {
+    id: "macquarie",
+    name: "Macquarie Securities",
+    code: "MQG",
+    exchanges: ["ASX", "NZX"],
+    connectivity: "FIX 4.4",
+    status: "active",
+    contact_name: "Sam Reid",
+    contact_email: "sreid@macquarie.com",
+    default_for_exchanges: ["ASX"],
+  },
+  {
+    id: "interactive-brokers",
+    name: "Interactive Brokers",
+    code: "IB",
+    exchanges: ["NASDAQ", "NYSE", "ASX", "LSE"],
+    connectivity: "FIX 4.4 / API",
+    status: "active",
+    contact_name: "IB Client Services",
+    contact_email: "ibcs@ibkr.com",
+    default_for_exchanges: ["NASDAQ", "NYSE"],
+  },
+  {
+    id: "goldman-sachs",
+    name: "Goldman Sachs",
+    code: "GS",
+    exchanges: ["NYSE", "NASDAQ", "LSE"],
+    connectivity: "Bloomberg EMSX",
+    status: "active",
+    contact_name: "Tom Fischer",
+    contact_email: "tfischer@gs.com",
+  },
+  {
+    id: "westpac",
+    name: "Westpac Institutional",
+    code: "WBC",
+    exchanges: ["NZX", "ASX", "Fixed Income"],
+    connectivity: "Manual / Phone",
+    status: "testing",
+    contact_name: "Anna White",
+    contact_email: "a.white@westpac.co.nz",
+  },
+];
+
+// ─── Commission Rates ─────────────────────────────────────────────────────────
+
+export interface CommissionRate {
+  market: string;
+  rate_bps: number;
+  min_nzd: number;
+  per_contract?: string;
+  notes: string;
+}
+
+export const COMMISSION_RATES: CommissionRate[] = [
+  { market: "NZX",                rate_bps: 8, min_nzd: 40,  notes: "Standard NZX equity rate" },
+  { market: "ASX",                rate_bps: 7, min_nzd: 35,  notes: "Standard ASX equity rate" },
+  { market: "NASDAQ",             rate_bps: 5, min_nzd: 25,  notes: "US equity — tiered at higher volumes" },
+  { market: "NYSE",               rate_bps: 5, min_nzd: 25,  notes: "US equity — tiered at higher volumes" },
+  { market: "LSE",                rate_bps: 6, min_nzd: 30,  notes: "UK equity" },
+  { market: "Fixed Income (NZD)", rate_bps: 3, min_nzd: 100, notes: "Fixed income — basis points on face value" },
+  { market: "Fixed Income (USD)", rate_bps: 4, min_nzd: 150, notes: "Foreign fixed income" },
+  { market: "Derivatives (NZX)",  rate_bps: 0, min_nzd: 0,   per_contract: "$2.50 NZD/contract", notes: "Per-contract rate" },
+  { market: "Derivatives (CBOE)", rate_bps: 0, min_nzd: 0,   per_contract: "USD $1.50/contract", notes: "Per-contract rate" },
+];
+
 // ─── Compliance Engine Rules ──────────────────────────────────────────────────
 
 export const COMPLIANCE_ENGINE_RULES: ComplianceEngineRule[] = [
@@ -160,6 +283,41 @@ const FILLS: Record<string, OrderFill[]> = {
 };
 
 // ─── Compliance Results ───────────────────────────────────────────────────────
+
+const CR_RESULTS_NEW: Record<string, ComplianceResult> = {
+  "ORD-501": {
+    order_id: "ORD-501",
+    decision: "auto_approved",
+    evaluated_at: "2026-04-03T08:30:00Z",
+    rules_triggered: [],
+  },
+  "ORD-502": {
+    order_id: "ORD-502",
+    decision: "pending_review",
+    evaluated_at: "2026-04-03T08:35:00Z",
+    rules_triggered: [
+      { rule_id: "CR-E003", rule_name: "Large Trade Review", action: "require_approval", reason: "Order value $1,350,000 NZD exceeds $1,000,000 threshold" },
+    ],
+    reviewer_name: "Sarah Chen",
+    reviewer_id: "user-sc-001",
+    reviewed_at: "2026-04-03T09:15:00Z",
+    reviewer_decision: "approved",
+    reviewer_notes: "FPH cross-fund rebalance — within mandate. Approved.",
+  },
+  "ORD-503": {
+    order_id: "ORD-503",
+    decision: "pending_review",
+    evaluated_at: "2026-04-03T08:40:00Z",
+    rules_triggered: [
+      { rule_id: "CR-E003", rule_name: "Large Trade Review", action: "require_approval", reason: "Order value $1,580,000 NZD exceeds $1,000,000 threshold" },
+    ],
+    reviewer_name: "Sarah Chen",
+    reviewer_id: "user-sc-001",
+    reviewed_at: "2026-04-03T09:30:00Z",
+    reviewer_decision: "approved",
+    reviewer_notes: "AIA buy for GHF — within equity allocation limits. Approved.",
+  },
+};
 
 const CR_RESULTS: Record<string, ComplianceResult> = {
   "ORD-101": {
@@ -496,6 +654,212 @@ export const OMS_ORDERS: OmsOrder[] = [
     filled_at: "2026-04-01T14:02:00Z",
     source: "manual",
     notes: "Trimming SPX put hedge — rally in equities reduces need",
+    holding_type: "EXTERNAL_FUND",
+    routing: {
+      destination: "back_office",
+      holding_type: "EXTERNAL_FUND",
+      reason: "External fund subscription/redemption — Back Office contacts fund administrator directly",
+      external_manager: "Goldman Sachs AM",
+    },
+  },
+
+  // ── Fund of Funds orders ───────────────────────────────────────────────────
+  // Demonstrates the three routing paths: DIRECT_ASSET → broker, INTERNAL_FUND → operations,
+  // EXTERNAL_FUND → back_office.
+  {
+    id: "ORD-401",
+    fund_id: "f-nzg",
+    security_id: "s-pif-internal",
+    security_ticker: "PIF (Internal)",
+    security_name: "Pacific Income Fund — Internal Subscription",
+    order_type: "equity",
+    side: "buy",
+    quantity: 1,                      // 1 unit = $2,500,000 NZD subscription
+    price_type: "market",
+    currency: "NZD",
+    fx_rate_to_nzd: 1.0,
+    estimated_value_nzd: 2_500_000,
+    status: "approved",
+    broker: "N/A — Internal",
+    fills: [],
+    filled_quantity: 0,
+    total_commission: 0,
+    compliance_result: {
+      order_id: "ORD-401",
+      decision: "pending_review",
+      evaluated_at: "2026-04-02T09:15:00Z",
+      rules_triggered: [
+        { rule_id: "CR-E003", rule_name: "Large Trade Review", action: "require_approval", reason: "Order value $2,500,000 NZD exceeds $1,000,000 threshold" },
+        { rule_id: "CR-E006", rule_name: "FUM Threshold — 2%", action: "require_approval", reason: "Order is 1.72% of NZG FUM, near 2.0% threshold" },
+      ],
+      reviewer_name: "Sarah Chen",
+      reviewer_id: "user-sc-001",
+      reviewed_at: "2026-04-02T10:30:00Z",
+      reviewer_decision: "approved",
+      reviewer_notes: "Approved internal PIF subscription — within allocation limits.",
+    },
+    created_by: "James Tait",
+    created_at: "2026-04-02T09:10:00Z",
+    submitted_at: "2026-04-02T09:15:00Z",
+    compliance_reviewed_at: "2026-04-02T10:30:00Z",
+    source: "manual",
+    notes: "NZG adding income allocation via internal PIF subscription",
+    holding_type: "INTERNAL_FUND",
+    routing: {
+      destination: "operations",
+      holding_type: "INTERNAL_FUND",
+      reason: "Internal fund subscription/redemption — Operations must instruct Back Office",
+      target_fund_id: "f-pif",
+    },
+  },
+  {
+    id: "ORD-402",
+    fund_id: "f-ghf",
+    security_id: "s-msci-world",
+    security_ticker: "MSCI WORLD ETF",
+    security_name: "iShares MSCI World ETF (External)",
+    order_type: "equity",
+    side: "buy",
+    quantity: 50_000,
+    price_type: "limit",
+    limit_price: 8.40,
+    currency: "USD",
+    fx_rate_to_nzd: 1.626,
+    estimated_value_nzd: 683_400,
+    status: "pending_compliance",
+    broker: "N/A — Back Office",
+    fills: [],
+    filled_quantity: 0,
+    total_commission: 0,
+    compliance_result: {
+      order_id: "ORD-402",
+      decision: "pending_review",
+      evaluated_at: "2026-04-02T11:00:00Z",
+      rules_triggered: [
+        { rule_id: "CR-E005", rule_name: "Foreign Currency Review", action: "require_approval", reason: "Security currency USD — FX hedging review required" },
+      ],
+    },
+    created_by: "James Tait",
+    created_at: "2026-04-02T10:55:00Z",
+    submitted_at: "2026-04-02T11:00:00Z",
+    source: "rebalancing",
+    notes: "Adding global equity exposure via MSCI World ETF — external fund administrator required",
+    holding_type: "EXTERNAL_FUND",
+    routing: {
+      destination: "back_office",
+      holding_type: "EXTERNAL_FUND",
+      reason: "External fund subscription/redemption — Back Office contacts fund administrator directly",
+      external_manager: "BlackRock Fund Administration",
+    },
+  },
+  {
+    id: "ORD-403",
+    fund_id: "f-pif",
+    security_id: "s-nzg-internal",
+    security_ticker: "NZG (Internal)",
+    security_name: "NZ Growth Fund — Internal Redemption",
+    order_type: "equity",
+    side: "sell",
+    quantity: 1,                      // 1 unit = $1,200,000 NZD redemption
+    price_type: "market",
+    currency: "NZD",
+    fx_rate_to_nzd: 1.0,
+    estimated_value_nzd: 1_200_000,
+    status: "draft",
+    broker: "N/A — Internal",
+    fills: [],
+    filled_quantity: 0,
+    total_commission: 0,
+    created_by: "Rachel Kim",
+    created_at: "2026-04-02T14:00:00Z",
+    source: "manual",
+    notes: "Reducing NZG exposure — redeeming internal units to reweight towards fixed income",
+    holding_type: "INTERNAL_FUND",
+  },
+
+  // ── Execution queue demo orders ────────────────────────────────────────────
+  // FPH.NZ appears in both NZG and PIF → will be aggregated into a parent row
+  // when order aggregation is enabled. AIA.NZ is a standalone GHF order.
+  {
+    id: "ORD-501",
+    fund_id: "f-nzg",
+    security_id: "s-fph",
+    security_ticker: "FPH.NZ",
+    security_name: "Fisher & Paykel Healthcare",
+    order_type: "equity",
+    side: "buy",
+    quantity: 35_000,
+    price_type: "limit",
+    limit_price: 22.50,
+    currency: "NZD",
+    fx_rate_to_nzd: 1.0,
+    estimated_value_nzd: 787_500,
+    status: "approved",
+    broker: "",
+    fills: [],
+    filled_quantity: 0,
+    total_commission: 0,
+    compliance_result: CR_RESULTS_NEW["ORD-501"],
+    created_by: "James Tait",
+    created_at: "2026-04-03T08:25:00Z",
+    submitted_at: "2026-04-03T08:30:00Z",
+    compliance_reviewed_at: "2026-04-03T08:30:00Z",
+    source: "rebalancing",
+    notes: "FPH below target in NZG — rebalance buy",
+  },
+  {
+    id: "ORD-502",
+    fund_id: "f-pif",
+    security_id: "s-fph",
+    security_ticker: "FPH.NZ",
+    security_name: "Fisher & Paykel Healthcare",
+    order_type: "equity",
+    side: "buy",
+    quantity: 20_000,
+    price_type: "limit",
+    limit_price: 22.50,
+    currency: "NZD",
+    fx_rate_to_nzd: 1.0,
+    estimated_value_nzd: 450_000,
+    status: "approved",
+    broker: "",
+    fills: [],
+    filled_quantity: 0,
+    total_commission: 0,
+    compliance_result: CR_RESULTS_NEW["ORD-502"],
+    created_by: "Rachel Kim",
+    created_at: "2026-04-03T08:30:00Z",
+    submitted_at: "2026-04-03T08:35:00Z",
+    compliance_reviewed_at: "2026-04-03T09:15:00Z",
+    source: "rebalancing",
+    notes: "FPH cross-fund accumulation from PIF rebalance",
+  },
+  {
+    id: "ORD-503",
+    fund_id: "f-ghf",
+    security_id: "s-aia",
+    security_ticker: "AIA.NZ",
+    security_name: "Auckland International Airport",
+    order_type: "equity",
+    side: "buy",
+    quantity: 200_000,
+    price_type: "limit",
+    limit_price: 7.90,
+    currency: "NZD",
+    fx_rate_to_nzd: 1.0,
+    estimated_value_nzd: 1_580_000,
+    status: "approved",
+    broker: "",
+    fills: [],
+    filled_quantity: 0,
+    total_commission: 0,
+    compliance_result: CR_RESULTS_NEW["ORD-503"],
+    created_by: "James Tait",
+    created_at: "2026-04-03T08:35:00Z",
+    submitted_at: "2026-04-03T08:40:00Z",
+    compliance_reviewed_at: "2026-04-03T09:30:00Z",
+    source: "manual",
+    notes: "Adding AIA to GHF for NZ income and yield exposure",
   },
 ];
 
@@ -506,6 +870,24 @@ export function getOmsOrdersByFund(fundId: string): OmsOrder[] {
 export function getPendingComplianceOrders(): OmsOrder[] {
   return OMS_ORDERS.filter((o) => o.status === "pending_compliance");
 }
+
+export function getApprovedOrders(): OmsOrder[] {
+  return OMS_ORDERS.filter((o) => o.status === "approved");
+}
+
+/** Short display name for a fund ID. */
+export const FUND_SHORT: Record<string, string> = {
+  "f-nzg": "NZG",
+  "f-pif": "PIF",
+  "f-ghf": "GHF",
+};
+
+export const FUND_FULL: Record<string, string> = {
+  "f-nzg": "NZ Growth Fund",
+  "f-pif": "Pacific Income Fund",
+  "f-ghf": "Global Hedge Fund",
+};
+
 
 // ─── FX Orders ────────────────────────────────────────────────────────────────
 
@@ -869,9 +1251,13 @@ export { evaluateOrderCompliance, checkInvestableUniverse, routeOrder } from "@/
 // Direct assets are the default; fund holdings are called out explicitly.
 
 export const HOLDING_TYPE_MAP: Record<string, HoldingType> = {
-  // External fund holdings (ETFs treated as EXTERNAL_FUND)
-  "s-sp500p":  "EXTERNAL_FUND",  // S&P 500 Put — structured product via external counterparty
-  "s-vixc":    "EXTERNAL_FUND",  // VIX Call — OTC derivative via external dealer
+  // External fund holdings
+  "s-sp500p":       "EXTERNAL_FUND",  // S&P 500 Put — structured product via external counterparty
+  "s-vixc":         "EXTERNAL_FUND",  // VIX Call — OTC derivative via external dealer
+  "s-msci-world":   "EXTERNAL_FUND",  // iShares MSCI World ETF — external fund administrator
+  // Internal fund holdings (subscriptions/redemptions within Altura)
+  "s-pif-internal": "INTERNAL_FUND",  // Pacific Income Fund internal units
+  "s-nzg-internal": "INTERNAL_FUND",  // NZ Growth Fund internal units
   // Everything else defaults to DIRECT_ASSET
 };
 
