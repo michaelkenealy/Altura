@@ -58,6 +58,84 @@
     --sidebar-collapsed-width: 64px;
     --topnav-height: 60px;
   }
+
+  /* ── Bloomberg Terminal Dark ─────────────────────────────────── */
+  :root[data-theme="bloomberg"] {
+    --background: 0 0% 0%;
+    --foreground: 0 0% 100%;
+    --card: 0 0% 5%;
+    --card-foreground: 0 0% 100%;
+    --popover: 0 0% 5%;
+    --popover-foreground: 0 0% 100%;
+    --primary: 30 100% 50%;
+    --primary-foreground: 0 0% 0%;
+    --secondary: 0 0% 10%;
+    --secondary-foreground: 0 0% 90%;
+    --muted: 0 0% 8%;
+    --muted-foreground: 0 0% 55%;
+    --accent: 30 100% 50%;
+    --accent-foreground: 0 0% 0%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 0 0% 15%;
+    --input: 0 0% 10%;
+    --ring: 30 100% 50%;
+
+    --altura-navy: #000000;
+    --altura-navy-surface: #0D0D0D;
+    --altura-navy-elevated: #1A1A1A;
+    --altura-gold: #FF8C00;
+    --altura-gold-muted: #CC7000;
+    --altura-border: #262626;
+    --altura-text-primary: #FFFFFF;
+    --altura-text-secondary: #B0B0B0;
+    --altura-text-muted: #666666;
+
+    --status-positive: #00FF00;
+    --status-negative: #FF3333;
+    --status-warning: #FFCC00;
+    --status-info: #3399FF;
+    --status-neutral: #888888;
+  }
+
+  /* ── Light Theme ────────────────────────────────────────────── */
+  :root[data-theme="light"] {
+    --background: 210 40% 98%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 38 45% 50%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 38 45% 50%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
+    --ring: 38 45% 50%;
+
+    --altura-navy: #F8FAFC;
+    --altura-navy-surface: #FFFFFF;
+    --altura-navy-elevated: #F1F5F9;
+    --altura-gold: #A08050;
+    --altura-gold-muted: #8A6B3F;
+    --altura-border: #E2E8F0;
+    --altura-text-primary: #0F172A;
+    --altura-text-secondary: #475569;
+    --altura-text-muted: #94A3B8;
+
+    --status-positive: #16A34A;
+    --status-negative: #DC2626;
+    --status-warning: #D97706;
+    --status-info: #2563EB;
+    --status-neutral: #94A3B8;
+  }
 }
 
 @layer base {

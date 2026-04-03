@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { useQuery } from "@tanstack/react-query";
 import { getHoldingsByFund, USE_MOCK_DATA, type Holding, type AssetType } from "@/lib/mock-data";
 

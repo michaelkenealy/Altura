@@ -1,17 +1,7 @@
 {
   "permissions": {
     "allow": [
-      "Bash(git init:*)",
-      "Bash(git remote:*)",
-      "Bash(git fetch:*)",
-      "Bash(git checkout:*)",
-      "Bash(git add:*)",
-      "Bash(git commit:*)",
-      "Bash(git branch:*)",
-      "Bash(git push:*)",
-      "Bash(find /c/Users/mkene/Code/Altura/.claude/worktrees/eloquent-chebyshev -not -path */node_modules/* -not -path */.git/* -not -path */.next/*)",
-      "Bash(npm install:*)",
-      "Bash(npx tsc:*)"
+      "Bash"
     ]
   }
 }

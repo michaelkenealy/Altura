@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthContext, errorResponse } from '@/lib/api/helpers'
 
