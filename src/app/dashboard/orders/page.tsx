@@ -1,30 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
-  ChevronDown, ChevronRight, AlertTriangle, CheckCircle2, XCircle, Clock,
-  Plus, Building2, ArrowRight, Landmark, Briefcase,
+  CheckCircle2, XCircle, Clock, AlertTriangle, ChevronDown, ChevronRight,
+  Check, X, Send, BarChart3, ArrowDownToLine, Building2, Landmark, Briefcase,
+  RotateCcw,
 } from "lucide-react";
-import { MOCK_FUNDS, formatNZD, formatDate } from "@/lib/mock-data";
+import { Tabs } from "@/components/ui/Tabs";
+import { formatNZD, formatDate } from "@/lib/mock-data";
 import {
   OMS_ORDERS,
-  COMPLIANCE_ENGINE_RULES,
-  INVESTABLE_UNIVERSES,
-  FUND_AUM,
-  getHoldingType,
-  evaluateOrderCompliance,
-  checkInvestableUniverse,
-  routeOrder,
+  BROKERS,
+  FUND_SHORT,
+  type BrokerConfig,
 } from "@/lib/oms-mock-data";
-import type {
-  OmsOrder,
-  OmsOrderStatus,
-  HoldingType,
-  OrderDestination,
-  OrderRoutingResult,
-} from "@/types/orders";
+import type { OmsOrder, OmsOrderStatus } from "@/types/orders";
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+// ─── Shared helpers ────────────────────────────────────────────────────────────
 
 const STATUS_STYLES: Record<OmsOrderStatus, { bg: string; color: string; label: string }> = {
   draft:              { bg: "rgba(148,163,184,0.1)",  color: "var(--altura-text-muted)",   label: "Draft" },
@@ -32,368 +24,690 @@ const STATUS_STYLES: Record<OmsOrderStatus, { bg: string; color: string; label: 
   approved:           { bg: "rgba(59,130,246,0.1)",   color: "var(--status-info)",          label: "Approved" },
   rejected:           { bg: "rgba(239,68,68,0.15)",   color: "var(--status-negative)",      label: "Rejected" },
   sent_to_broker:     { bg: "rgba(59,130,246,0.15)",  color: "#60A5FA",                     label: "Sent" },
-  partially_filled:   { bg: "rgba(245,158,11,0.15)",  color: "#FBBF24",                     label: "Partial" },
+  partially_filled:   { bg: "rgba(245,158,11,0.15)",  color: "#FBBF24",                     label: "Partial Fill" },
   filled:             { bg: "rgba(34,197,94,0.1)",    color: "var(--status-positive)",      label: "Filled" },
   settled:            { bg: "rgba(34,197,94,0.08)",   color: "var(--altura-text-muted)",    label: "Settled" },
   cancelled:          { bg: "rgba(239,68,68,0.08)",   color: "var(--altura-text-muted)",    label: "Cancelled" },
 };
 
-const DECISION_ICON = {
-  auto_approved: CheckCircle2,
-  pending_review: Clock,
-  rejected: XCircle,
-} as const;
-
-const DECISION_COLOR = {
-  auto_approved: "var(--status-positive)",
-  pending_review: "var(--status-warning)",
-  rejected: "var(--status-negative)",
-} as const;
-
-const FUND_LABEL: Record<string, string> = {
-  "f-nzg": "NZG",
-  "f-pif": "PIF",
-  "f-ghf": "GHF",
-};
-
-// Destination styling and icons
-const DESTINATION_CONFIG: Record<OrderDestination, {
-  label: string; bg: string; color: string; Icon: React.ElementType;
-}> = {
-  broker:      { label: "→ Broker",     bg: "rgba(59,130,246,0.1)",  color: "#60A5FA",                  Icon: Briefcase },
-  operations:  { label: "→ Operations", bg: "rgba(197,165,114,0.1)", color: "var(--altura-gold)",        Icon: Building2 },
-  back_office: { label: "→ Back Office",bg: "rgba(139,92,246,0.1)",  color: "#A78BFA",                  Icon: Landmark },
-};
-
-const HOLDING_TYPE_LABEL: Record<HoldingType, string> = {
-  DIRECT_ASSET:  "Direct Asset",
-  INTERNAL_FUND: "Internal Fund",
-  EXTERNAL_FUND: "External Fund",
-};
-
-function getOrderDestination(order: OmsOrder): OrderDestination | null {
-  const routedStatuses: OmsOrderStatus[] = ["approved", "sent_to_broker", "partially_filled", "filled", "settled"];
-  if (!routedStatuses.includes(order.status)) return null;
-  if (order.routing) return order.routing.destination;
-  const ht = order.holding_type ?? getHoldingType(order.security_id);
-  if (ht === "DIRECT_ASSET") return "broker";
-  if (ht === "INTERNAL_FUND") return "operations";
-  return "back_office";
-}
-
-// ─── Blotter summary metrics ───────────────────────────────────────────────────
-
-function BlotterMetrics({ orders }: { orders: OmsOrder[] }) {
-  const totalValue = orders.reduce((s, o) => s + o.estimated_value_nzd, 0);
-  const pending = orders.filter((o) => o.status === "pending_compliance").length;
-  const active = orders.filter((o) => ["approved", "sent_to_broker", "partially_filled"].includes(o.status)).length;
-  const filled = orders.filter((o) => ["filled", "settled"].includes(o.status)).length;
-  const fofCount = orders.filter((o) => o.holding_type && o.holding_type !== "DIRECT_ASSET").length;
-
+function StatusBadge({ status }: { status: OmsOrderStatus }) {
+  const s = STATUS_STYLES[status];
   return (
-    <div className="grid grid-cols-5 gap-3">
-      {[
-        { label: "Total Orders",    value: orders.length.toString(),      color: "var(--altura-text-primary)" },
-        { label: "Pending Review",  value: pending.toString(),             color: pending > 0 ? "var(--status-warning)" : "var(--altura-text-muted)", alert: pending > 0 },
-        { label: "Active",          value: active.toString(),              color: active > 0 ? "var(--status-info)" : "var(--altura-text-muted)" },
-        { label: "Filled / Settled",value: filled.toString(),             color: "var(--status-positive)" },
-        { label: "Fund of Funds",   value: fofCount.toString(),            color: "var(--altura-gold)" },
-      ].map((m) => (
-        <div key={m.label} className="altura-card p-3"
-          style={{ borderColor: (m as { alert?: boolean }).alert ? "rgba(245,158,11,0.25)" : undefined }}>
-          <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{m.label}</div>
-          <div className="text-xl font-semibold mt-1" style={{ color: m.color }}>{m.value}</div>
-        </div>
-      ))}
-    </div>
+    <span className="rounded-full px-2 py-0.5 text-xs font-medium"
+      style={{ backgroundColor: s.bg, color: s.color }}>{s.label}</span>
   );
 }
 
-// ─── Filters bar ──────────────────────────────────────────────────────────────
+/** Infer exchange from order type + currency for broker capability check. */
+function getOrderExchange(order: OmsOrder): string {
+  if (order.order_type === "fixed_income") return "Fixed Income";
+  if (order.order_type === "fx_spot" || order.order_type === "fx_forward") return "FX";
+  if (order.order_type === "derivative") return order.currency === "NZD" ? "NZX" : "CBOE";
+  if (order.currency === "AUD") return "ASX";
+  if (order.currency === "USD") return "NYSE";
+  return "NZX";
+}
 
-interface Filters { fund: string; status: string; side: string; }
+function canBrokerTrade(broker: BrokerConfig, order: OmsOrder): boolean {
+  return broker.exchanges.includes(getOrderExchange(order));
+}
 
-function FiltersBar({ filters, onChange, allOrders }: {
-  filters: Filters; onChange: (f: Filters) => void; allOrders: OmsOrder[];
-}) {
-  const set = (k: keyof Filters, v: string) => onChange({ ...filters, [k]: v });
+/** Derive compliance decision display from existing order data. */
+function complianceLabel(order: OmsOrder): { text: string; color: string; bg: string } {
+  const cr = order.compliance_result;
+  if (!cr) return { text: "Not evaluated", color: "var(--altura-text-muted)", bg: "rgba(255,255,255,0.04)" };
+  if (cr.decision === "auto_approved") {
+    const rule = cr.rules_triggered[0];
+    const ruleShort = rule ? rule.rule_name.replace(/—.*/, "").trim() : "rules passed";
+    return { text: `Auto (${ruleShort})`, color: "var(--status-positive)", bg: "rgba(34,197,94,0.1)" };
+  }
+  if (cr.decision === "rejected")
+    return { text: "Rejected", color: "var(--status-negative)", bg: "rgba(239,68,68,0.15)" };
+  // pending_review
+  if (cr.reviewer_decision === "approved")
+    return { text: cr.reviewer_name ?? "Approved", color: "var(--status-positive)", bg: "rgba(34,197,94,0.1)" };
+  if (cr.reviewer_decision === "rejected")
+    return { text: `Rejected by ${cr.reviewer_name ?? "reviewer"}`, color: "var(--status-negative)", bg: "rgba(239,68,68,0.15)" };
+  return { text: "Needs Review", color: "var(--status-warning)", bg: "rgba(245,158,11,0.12)" };
+}
 
-  const statusGroups = [
-    { key: "all",               label: "All" },
-    { key: "pending_compliance",label: "Pending Review" },
-    { key: "active",            label: "Active" },
-    { key: "filled_settled",    label: "Filled / Settled" },
-    { key: "rejected_cancelled",label: "Closed" },
-  ];
+const ACTIVE_BROKERS = BROKERS.filter((b) => b.status === "active");
 
-  const countForGroup = (key: string) => {
-    if (key === "all") return allOrders.length;
-    if (key === "active") return allOrders.filter((o) => ["approved","sent_to_broker","partially_filled"].includes(o.status)).length;
-    if (key === "filled_settled") return allOrders.filter((o) => ["filled","settled"].includes(o.status)).length;
-    if (key === "rejected_cancelled") return allOrders.filter((o) => ["rejected","cancelled"].includes(o.status)).length;
-    return allOrders.filter((o) => o.status === key).length;
-  };
+// ─── Clickable summary card ────────────────────────────────────────────────────
+
+function SummaryCard({
+  label, value, color, active, onClick,
+}: { label: string; value: number | string; color: string; active: boolean; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="altura-card p-4 text-left w-full transition-all"
+      style={{ borderColor: active ? color : undefined, outline: active ? `1px solid ${color}` : undefined }}>
+      <div className="text-xs mb-1" style={{ color: "var(--altura-text-muted)" }}>{label}</div>
+      <div className="text-2xl font-semibold" style={{ color }}>{value}</div>
+    </button>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// TAB 1 — ORDER QUEUE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type QueueFilter = "all" | "pending_compliance" | "pending_routing" | "approved_ready" | "rejected";
+
+function OrderQueueTab() {
+  const [cardFilter, setCardFilter] = useState<QueueFilter>("all");
+  const [fundFilter, setFundFilter] = useState("all");
+  const [sideFilter, setSideFilter] = useState("all");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showBrokerPicker, setShowBrokerPicker] = useState(false);
+  // Local state: orderId → broker name (routing assigned in UI)
+  const [localRouting, setLocalRouting] = useState<Record<string, string>>({});
+  // Local state: orderId → approved in UI
+  const [localApproved, setLocalApproved] = useState<Set<string>>(new Set());
+  const [routeError, setRouteError] = useState<{ broker: string; orders: string[] } | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const queueOrders = useMemo(() => OMS_ORDERS.filter((o) =>
+    ["draft", "pending_compliance", "approved"].includes(o.status)
+  ), []);
+
+  function getEffectiveStatus(o: OmsOrder): OmsOrderStatus {
+    if (localApproved.has(o.id) && o.status === "pending_compliance") return "approved";
+    return o.status;
+  }
+
+  function hasRouting(o: OmsOrder): boolean {
+    if (localRouting[o.id]) return true;
+    if (o.broker && o.broker !== "" && !o.broker.startsWith("N/A")) return true;
+    if (o.routing) return true;
+    return false;
+  }
+
+  function getDisplayBroker(o: OmsOrder): string {
+    if (localRouting[o.id]) return localRouting[o.id];
+    if (o.routing) {
+      if (o.routing.destination === "operations") return "→ Operations";
+      if (o.routing.destination === "back_office") return "→ Back Office";
+    }
+    if (o.broker && o.broker !== "" && !o.broker.startsWith("N/A")) return o.broker;
+    return "";
+  }
+
+  const filtered = useMemo(() => {
+    let orders = queueOrders;
+
+    // Card filter
+    if (cardFilter === "pending_compliance") {
+      orders = orders.filter((o) => getEffectiveStatus(o) === "pending_compliance");
+    } else if (cardFilter === "pending_routing") {
+      orders = orders.filter((o) => getEffectiveStatus(o) === "approved" && !hasRouting(o));
+    } else if (cardFilter === "approved_ready") {
+      orders = orders.filter((o) => getEffectiveStatus(o) === "approved" && hasRouting(o));
+    } else if (cardFilter === "rejected") {
+      orders = OMS_ORDERS.filter((o) => o.status === "rejected");
+    }
+
+    if (fundFilter !== "all") orders = orders.filter((o) => o.fund_id === fundFilter);
+    if (sideFilter !== "all") orders = orders.filter((o) => o.side === sideFilter);
+    return orders;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queueOrders, cardFilter, fundFilter, sideFilter, localApproved, localRouting]);
+
+  // Counts for summary cards
+  const pendingComplianceCount = queueOrders.filter((o) => getEffectiveStatus(o) === "pending_compliance").length;
+  const pendingRoutingCount    = queueOrders.filter((o) => getEffectiveStatus(o) === "approved" && !hasRouting(o)).length;
+  const approvedReadyCount     = queueOrders.filter((o) => getEffectiveStatus(o) === "approved" && hasRouting(o)).length;
+  const rejectedCount          = OMS_ORDERS.filter((o) => o.status === "rejected").length;
+
+  function toggleSelect(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  }
+
+  function selectAll() {
+    const routeable = filtered.filter((o) => getEffectiveStatus(o) === "approved" && !hasRouting(o));
+    setSelected(new Set(routeable.map((o) => o.id)));
+  }
+
+  function clearSelection() { setSelected(new Set()); }
+
+  function assignBroker(brokerName: string) {
+    const broker = ACTIVE_BROKERS.find((b) => b.name === brokerName)!;
+    const selectedOrders = filtered.filter((o) => selected.has(o.id));
+    const failed: string[] = [];
+    const routed: string[] = [];
+
+    for (const order of selectedOrders) {
+      if (canBrokerTrade(broker, order)) {
+        routed.push(order.id);
+      } else {
+        failed.push(`${order.id} (${order.security_ticker} — ${getOrderExchange(order)})`);
+      }
+    }
+
+    if (routed.length > 0) {
+      setLocalRouting((prev) => {
+        const next = { ...prev };
+        routed.forEach((id) => { next[id] = brokerName; });
+        return next;
+      });
+    }
+
+    if (failed.length > 0) {
+      setRouteError({ broker: brokerName, orders: failed });
+    } else {
+      setRouteError(null);
+    }
+
+    setSelected(new Set());
+    setShowBrokerPicker(false);
+  }
+
+  function approveOrder(id: string) {
+    setLocalApproved((prev) => { const next = new Set(prev); next.add(id); return next; });
+  }
+
+  const selectableCount = filtered.filter(
+    (o) => getEffectiveStatus(o) === "approved" && !hasRouting(o)
+  ).length;
 
   return (
-    <div className="flex items-center gap-4 flex-wrap">
-      <div className="flex items-center gap-2">
-        <label className="text-xs" style={{ color: "var(--altura-text-muted)" }}>Fund:</label>
-        <select className="rounded border px-2 py-1 text-xs"
-          style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}
-          value={filters.fund} onChange={(e) => set("fund", e.target.value)}>
-          <option value="all">All Funds</option>
-          {MOCK_FUNDS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-        </select>
+    <div className="space-y-4">
+      {/* Summary cards */}
+      <div className="grid grid-cols-5 gap-3">
+        <SummaryCard label="Total in Queue" value={queueOrders.length}
+          color="var(--altura-text-primary)" active={cardFilter === "all"}
+          onClick={() => setCardFilter(cardFilter === "all" ? "all" : "all")} />
+        <SummaryCard label="Pending Compliance" value={pendingComplianceCount}
+          color={pendingComplianceCount > 0 ? "var(--status-warning)" : "var(--altura-text-muted)"}
+          active={cardFilter === "pending_compliance"}
+          onClick={() => setCardFilter(cardFilter === "pending_compliance" ? "all" : "pending_compliance")} />
+        <SummaryCard label="Pending Routing" value={pendingRoutingCount}
+          color={pendingRoutingCount > 0 ? "var(--status-info)" : "var(--altura-text-muted)"}
+          active={cardFilter === "pending_routing"}
+          onClick={() => setCardFilter(cardFilter === "pending_routing" ? "all" : "pending_routing")} />
+        <SummaryCard label="Approved & Ready" value={approvedReadyCount}
+          color="var(--status-positive)" active={cardFilter === "approved_ready"}
+          onClick={() => setCardFilter(cardFilter === "approved_ready" ? "all" : "approved_ready")} />
+        <SummaryCard label="Rejected" value={rejectedCount}
+          color={rejectedCount > 0 ? "var(--status-negative)" : "var(--altura-text-muted)"}
+          active={cardFilter === "rejected"}
+          onClick={() => setCardFilter(cardFilter === "rejected" ? "all" : "rejected")} />
       </div>
-      <div className="flex items-center gap-2">
-        <label className="text-xs" style={{ color: "var(--altura-text-muted)" }}>Side:</label>
-        <select className="rounded border px-2 py-1 text-xs"
-          style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}
-          value={filters.side} onChange={(e) => set("side", e.target.value)}>
+
+      {/* Route error toast */}
+      {routeError && (
+        <div className="rounded-lg border px-4 py-3 text-sm flex items-start gap-3"
+          style={{ borderColor: "rgba(239,68,68,0.35)", backgroundColor: "rgba(239,68,68,0.08)" }}>
+          <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" style={{ color: "var(--status-negative)" }} />
+          <div className="flex-1">
+            <div className="font-medium mb-1" style={{ color: "var(--status-negative)" }}>
+              These orders failed to route to {routeError.broker} — it cannot trade these security types:
+            </div>
+            <ul className="text-xs space-y-0.5" style={{ color: "var(--altura-text-muted)" }}>
+              {routeError.orders.map((o) => <li key={o}>• {o}</li>)}
+            </ul>
+            <div className="text-xs mt-1" style={{ color: "var(--altura-text-muted)" }}>
+              These orders remain in the queue with Route = Pending.
+            </div>
+          </div>
+          <button onClick={() => setRouteError(null)}>
+            <X className="h-4 w-4" style={{ color: "var(--altura-text-muted)" }} />
+          </button>
+        </div>
+      )}
+
+      {/* Filters + batch action bar */}
+      <div className="flex items-center gap-3 flex-wrap">
+        <select value={fundFilter} onChange={(e) => setFundFilter(e.target.value)}
+          className="rounded border px-2 py-1.5 text-xs"
+          style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}>
+          <option value="all">All Funds</option>
+          {Object.entries(FUND_SHORT).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+        <select value={sideFilter} onChange={(e) => setSideFilter(e.target.value)}
+          className="rounded border px-2 py-1.5 text-xs"
+          style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}>
           <option value="all">Buy &amp; Sell</option>
           <option value="buy">Buy only</option>
           <option value="sell">Sell only</option>
         </select>
-      </div>
-      <div className="flex gap-1 ml-auto">
-        {statusGroups.map((g) => {
-          const cnt = countForGroup(g.key);
-          return (
-            <button key={g.key} onClick={() => set("status", g.key)}
-              className="rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors"
-              style={{
-                backgroundColor: filters.status === g.key ? "rgba(197,165,114,0.15)" : "rgba(255,255,255,0.04)",
-                color: filters.status === g.key ? "var(--altura-gold)" : "var(--altura-text-muted)",
-                border: `1px solid ${filters.status === g.key ? "var(--altura-gold-muted)" : "transparent"}`,
-              }}>
-              {g.label} {cnt > 0 && <span>({cnt})</span>}
+
+        <div className="ml-auto flex items-center gap-2">
+          {selectableCount > 0 && selected.size === 0 && (
+            <button onClick={selectAll}
+              className="text-xs px-3 py-1.5 rounded border"
+              style={{ borderColor: "var(--altura-border)", color: "var(--altura-text-muted)" }}>
+              Select all pending routing ({selectableCount})
             </button>
-          );
-        })}
+          )}
+          {selected.size > 0 && (
+            <>
+              <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{selected.size} selected</span>
+              <button onClick={clearSelection}
+                className="text-xs px-2 py-1.5 rounded border"
+                style={{ borderColor: "var(--altura-border)", color: "var(--altura-text-muted)" }}>
+                Clear
+              </button>
+              <div className="relative">
+                <button onClick={() => setShowBrokerPicker((v) => !v)}
+                  className="flex items-center gap-2 text-xs px-3 py-1.5 rounded font-medium"
+                  style={{ backgroundColor: "var(--altura-gold)", color: "var(--altura-navy)" }}>
+                  <Send className="h-3.5 w-3.5" />
+                  Route {selected.size} {selected.size === 1 ? "order" : "orders"}
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                {showBrokerPicker && (
+                  <div className="absolute right-0 top-full mt-1 z-20 rounded-lg border shadow-xl overflow-hidden"
+                    style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", minWidth: 200 }}>
+                    <div className="px-3 py-2 text-xs font-medium border-b"
+                      style={{ borderColor: "var(--altura-border)", color: "var(--altura-text-muted)" }}>
+                      Select broker
+                    </div>
+                    {ACTIVE_BROKERS.map((b) => (
+                      <button key={b.id} onClick={() => assignBroker(b.name)}
+                        className="w-full text-left px-3 py-2.5 text-xs hover:bg-white/[0.04] transition-colors"
+                        style={{ color: "var(--altura-text-secondary)" }}>
+                        <div className="font-medium" style={{ color: "var(--altura-text-primary)" }}>{b.name}</div>
+                        <div style={{ color: "var(--altura-text-muted)" }}>{b.exchanges.join(", ")}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Queue table */}
+      <div className="altura-card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr style={{ borderBottom: "1px solid var(--altura-border)" }}>
+                {["", "Order ID", "Fund", "Security", "Side", "Qty", "Value (NZD)", "Created By", "Compliance", "Route", "Actions"].map((h) => (
+                  <th key={h} className="px-3 py-3 text-left text-xs font-medium uppercase tracking-wider"
+                    style={{ color: "var(--altura-text-muted)" }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="px-5 py-10 text-center text-sm"
+                    style={{ color: "var(--altura-text-muted)" }}>
+                    No orders match the selected filter
+                  </td>
+                </tr>
+              ) : filtered.map((o, i) => {
+                const effStatus = getEffectiveStatus(o);
+                const cl = complianceLabel(o);
+                const broker = getDisplayBroker(o);
+                const isSelected = selected.has(o.id);
+                const isRouteable = effStatus === "approved" && !hasRouting(o);
+                const isExpanded = expandedId === o.id;
+                const isRejected = o.status === "rejected" || o.compliance_result?.decision === "rejected";
+
+                return (
+                  <>
+                    <tr key={o.id}
+                      className="transition-colors hover:bg-white/[0.02]"
+                      style={{
+                        borderBottom: (!isExpanded && i < filtered.length - 1) ? "1px solid var(--altura-border)" : undefined,
+                        backgroundColor: isSelected ? "rgba(197,165,114,0.06)"
+                          : isRejected ? "rgba(239,68,68,0.025)"
+                          : effStatus === "pending_compliance" ? "rgba(245,158,11,0.015)"
+                          : undefined,
+                      }}>
+                      {/* Checkbox */}
+                      <td className="px-3 py-3 w-8">
+                        {isRouteable ? (
+                          <input type="checkbox" checked={isSelected} onChange={() => toggleSelect(o.id)}
+                            className="rounded" />
+                        ) : (
+                          <button onClick={() => setExpandedId(isExpanded ? null : o.id)}>
+                            {isExpanded
+                              ? <ChevronDown className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />
+                              : <ChevronRight className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />}
+                          </button>
+                        )}
+                      </td>
+
+                      {/* Order ID */}
+                      <td className="px-3 py-3 cursor-pointer" onClick={() => setExpandedId(isExpanded ? null : o.id)}>
+                        <span className="font-mono text-xs font-medium" style={{ color: "var(--altura-gold)" }}>{o.id}</span>
+                      </td>
+
+                      {/* Fund */}
+                      <td className="px-3 py-3">
+                        <span className="font-mono text-xs font-bold" style={{ color: "var(--altura-text-secondary)" }}>
+                          {FUND_SHORT[o.fund_id] ?? o.fund_id}
+                        </span>
+                      </td>
+
+                      {/* Security */}
+                      <td className="px-3 py-3">
+                        <div className="font-mono font-medium text-xs" style={{ color: "var(--altura-text-primary)" }}>{o.security_ticker}</div>
+                        <div className="text-xs truncate max-w-[110px]" style={{ color: "var(--altura-text-muted)" }}>{o.security_name}</div>
+                      </td>
+
+                      {/* Side */}
+                      <td className="px-3 py-3">
+                        <span className="rounded-full px-2 py-0.5 text-xs font-semibold uppercase"
+                          style={{
+                            backgroundColor: o.side === "buy" ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)",
+                            color: o.side === "buy" ? "var(--status-positive)" : "var(--status-negative)",
+                          }}>
+                          {o.side}
+                        </span>
+                      </td>
+
+                      {/* Qty */}
+                      <td className="px-3 py-3 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
+                        {o.quantity.toLocaleString()}
+                      </td>
+
+                      {/* Value */}
+                      <td className="px-3 py-3 text-xs tabular-nums font-medium" style={{ color: "var(--altura-text-primary)" }}>
+                        {formatNZD(o.estimated_value_nzd)}
+                      </td>
+
+                      {/* Created By */}
+                      <td className="px-3 py-3">
+                        <div className="text-xs" style={{ color: "var(--altura-text-secondary)" }}>{o.created_by}</div>
+                        <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>
+                          {formatDate(o.created_at.slice(0, 10))}
+                        </div>
+                      </td>
+
+                      {/* Compliance */}
+                      <td className="px-3 py-3">
+                        <span className="rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap"
+                          style={{ backgroundColor: cl.bg, color: cl.color }}>
+                          {cl.text}
+                        </span>
+                      </td>
+
+                      {/* Route */}
+                      <td className="px-3 py-3">
+                        {broker ? (
+                          <span className="text-xs font-medium" style={{ color: "var(--altura-gold)" }}>{broker}</span>
+                        ) : effStatus === "approved" ? (
+                          <span className="rounded-full px-2 py-0.5 text-xs"
+                            style={{ backgroundColor: "rgba(255,255,255,0.06)", color: "var(--altura-text-muted)" }}>
+                            Pending
+                          </span>
+                        ) : (
+                          <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>—</span>
+                        )}
+                      </td>
+
+                      {/* Actions */}
+                      <td className="px-3 py-3">
+                        {effStatus === "pending_compliance" && o.compliance_result?.decision === "pending_review" && (
+                          <button onClick={() => approveOrder(o.id)}
+                            className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium"
+                            style={{ backgroundColor: "rgba(34,197,94,0.12)", color: "var(--status-positive)", border: "1px solid rgba(34,197,94,0.25)" }}>
+                            <Check className="h-3 w-3" /> Approve
+                          </button>
+                        )}
+                        {isRejected && (
+                          <span className="text-xs flex items-center gap-1" style={{ color: "var(--status-negative)" }}>
+                            <XCircle className="h-3.5 w-3.5" /> Rejected
+                          </span>
+                        )}
+                        {effStatus === "draft" && (
+                          <button onClick={() => approveOrder(o.id)}
+                            className="flex items-center gap-1 rounded px-2 py-1 text-xs"
+                            style={{ backgroundColor: "rgba(59,130,246,0.1)", color: "var(--status-info)", border: "1px solid rgba(59,130,246,0.2)" }}>
+                            Submit
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+
+                    {/* Expanded detail row */}
+                    {isExpanded && (
+                      <tr key={`${o.id}-detail`} style={{ borderBottom: "1px solid var(--altura-border)" }}>
+                        <td colSpan={11} className="px-4 pb-4 pt-2">
+                          <QueueOrderDetail order={o} displayBroker={broker} />
+                        </td>
+                      </tr>
+                    )}
+                  </>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
 }
 
-// ─── Order detail panel (expanded row) ───────────────────────────────────────
-
-function OrderDetailPanel({ order }: { order: OmsOrder }) {
+function QueueOrderDetail({ order, displayBroker }: { order: OmsOrder; displayBroker: string }) {
   const cr = order.compliance_result;
-  const holdingType = order.holding_type ?? getHoldingType(order.security_id);
-  const dest = getOrderDestination(order);
-  const destConfig = dest ? DESTINATION_CONFIG[dest] : null;
 
   return (
-    <div className="grid grid-cols-4 gap-6 text-xs">
+    <div className="grid grid-cols-4 gap-6 text-xs rounded-lg p-4"
+      style={{ backgroundColor: "rgba(255,255,255,0.02)", border: "1px solid var(--altura-border)" }}>
       {/* Order details */}
       <div>
-        <div className="font-medium mb-2" style={{ color: "var(--altura-text-secondary)" }}>Order Details</div>
-        <div className="space-y-1">
+        <div className="font-semibold mb-2" style={{ color: "var(--altura-text-secondary)" }}>Order Details</div>
+        <div className="space-y-1.5">
           {[
-            ["Type", order.order_type],
-            ["Price type", order.price_type],
-            ["Currency", order.currency],
-            ["FX rate", order.fx_rate_to_nzd.toFixed(4)],
-            ["Holding type", HOLDING_TYPE_LABEL[holdingType]],
-            ["Source", order.source],
-            ["Created by", order.created_by],
+            ["Type",      order.order_type],
+            ["Price",     order.price_type + (order.limit_price ? ` @ ${order.currency} ${order.limit_price}` : "")],
+            ["Currency",  order.currency],
+            ["FX rate",   order.fx_rate_to_nzd.toFixed(4)],
+            ["Source",    order.source],
           ].map(([k, v]) => (
             <div key={k} className="flex justify-between gap-4">
               <span style={{ color: "var(--altura-text-muted)" }}>{k}</span>
               <span className="capitalize" style={{ color: "var(--altura-text-secondary)" }}>{v}</span>
             </div>
           ))}
-          {order.settlement_date && (
-            <div className="flex justify-between gap-4">
-              <span style={{ color: "var(--altura-text-muted)" }}>Settlement</span>
-              <span style={{ color: "var(--altura-text-secondary)" }}>{formatDate(order.settlement_date)}</span>
-            </div>
+          {order.notes && (
+            <div className="mt-2 italic" style={{ color: "var(--altura-text-muted)" }}>"{order.notes}"</div>
           )}
         </div>
       </div>
 
-      {/* Compliance */}
+      {/* Audit trail */}
       <div>
-        <div className="font-medium mb-2" style={{ color: "var(--altura-text-secondary)" }}>
-          Compliance ({cr?.decision.replace(/_/g, " ") ?? "not evaluated"})
-        </div>
+        <div className="font-semibold mb-2" style={{ color: "var(--altura-text-secondary)" }}>Audit Trail</div>
         <div className="space-y-1.5">
-          {(cr?.rules_triggered.length ?? 0) === 0 ? (
-            <div className="flex items-center gap-1.5" style={{ color: "var(--status-positive)" }}>
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              No rules triggered
+          {[
+            ["Created by",    order.created_by],
+            ["Created at",    order.created_at ? new Date(order.created_at).toLocaleString("en-NZ") : "—"],
+            ["Compliance",    order.compliance_decision_by ?? (cr?.reviewer_name ?? "—")],
+            ["Approved at",   order.approved_at ? new Date(order.approved_at).toLocaleString("en-NZ") : "—"],
+            ["Routed by",     order.routed_by ?? "—"],
+            ["Routed at",     order.routed_at ? new Date(order.routed_at).toLocaleString("en-NZ") : "—"],
+          ].map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-4">
+              <span style={{ color: "var(--altura-text-muted)" }}>{k}</span>
+              <span style={{ color: "var(--altura-text-secondary)" }}>{v}</span>
             </div>
-          ) : (
-            cr?.rules_triggered.map((t) => (
+          ))}
+        </div>
+      </div>
+
+      {/* Compliance rules */}
+      <div>
+        <div className="font-semibold mb-2" style={{ color: "var(--altura-text-secondary)" }}>Compliance</div>
+        {!cr ? (
+          <span style={{ color: "var(--altura-text-muted)" }}>Not evaluated</span>
+        ) : (cr.rules_triggered.length === 0) ? (
+          <div className="flex items-center gap-1.5" style={{ color: "var(--status-positive)" }}>
+            <CheckCircle2 className="h-3.5 w-3.5" /> No rules triggered
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {cr.rules_triggered.map((t) => (
               <div key={t.rule_id} className="flex items-start gap-1.5">
                 {t.action === "reject"
                   ? <XCircle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" style={{ color: "var(--status-negative)" }} />
                   : <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" style={{ color: "var(--status-warning)" }} />}
                 <span style={{ color: "var(--altura-text-muted)" }}>{t.rule_name}</span>
               </div>
-            ))
-          )}
-          {cr?.reviewer_name && (
-            <div className="mt-2 pt-2 border-t" style={{ borderColor: "var(--altura-border)" }}>
-              <span style={{ color: "var(--altura-text-secondary)" }}>
-                {cr.reviewer_decision === "approved" ? "✓" : "✗"} {cr.reviewer_name}
-              </span>
-              {cr.reviewer_notes && (
-                <div className="mt-1 italic" style={{ color: "var(--altura-text-muted)" }}>"{cr.reviewer_notes}"</div>
-              )}
-            </div>
-          )}
-        </div>
+            ))}
+            {cr.reviewer_name && (
+              <div className="mt-2 pt-2 border-t" style={{ borderColor: "var(--altura-border)" }}>
+                <span style={{ color: cr.reviewer_decision === "approved" ? "var(--status-positive)" : "var(--status-negative)" }}>
+                  {cr.reviewer_decision === "approved" ? "✓" : "✗"} {cr.reviewer_name}
+                </span>
+                {cr.reviewer_notes && (
+                  <div className="mt-1 italic" style={{ color: "var(--altura-text-muted)" }}>"{cr.reviewer_notes}"</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Routing */}
       <div>
-        <div className="font-medium mb-2" style={{ color: "var(--altura-text-secondary)" }}>Order Routing</div>
-        {destConfig ? (
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 rounded-md px-3 py-2"
-              style={{ backgroundColor: destConfig.bg, border: `1px solid ${destConfig.color}40` }}>
-              <destConfig.Icon className="h-4 w-4 flex-shrink-0" style={{ color: destConfig.color }} />
-              <span className="font-medium" style={{ color: destConfig.color }}>{destConfig.label}</span>
+        <div className="font-semibold mb-2" style={{ color: "var(--altura-text-secondary)" }}>Routing</div>
+        {displayBroker ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 rounded px-2.5 py-1.5"
+              style={{ backgroundColor: "rgba(197,165,114,0.1)", border: "1px solid rgba(197,165,114,0.2)" }}>
+              <Briefcase className="h-3.5 w-3.5" style={{ color: "var(--altura-gold)" }} />
+              <span className="font-medium" style={{ color: "var(--altura-gold)" }}>{displayBroker}</span>
             </div>
-            <div style={{ color: "var(--altura-text-muted)" }}>
-              {order.routing?.reason ?? `${HOLDING_TYPE_LABEL[holdingType]} — routed to ${dest}`}
-            </div>
-            {order.routing?.target_fund_id && (
-              <div>
-                <span style={{ color: "var(--altura-text-muted)" }}>Target fund: </span>
-                <span className="font-mono" style={{ color: "var(--altura-gold)" }}>
-                  {FUND_LABEL[order.routing.target_fund_id] ?? order.routing.target_fund_id}
-                </span>
-              </div>
-            )}
-            {order.routing?.external_manager && (
-              <div>
-                <span style={{ color: "var(--altura-text-muted)" }}>Administrator: </span>
-                <span style={{ color: "var(--altura-text-secondary)" }}>{order.routing.external_manager}</span>
-              </div>
+            {order.routing?.reason && (
+              <div style={{ color: "var(--altura-text-muted)" }}>{order.routing.reason}</div>
             )}
           </div>
         ) : (
           <div style={{ color: "var(--altura-text-muted)" }}>
-            {["pending_compliance", "draft"].includes(order.status)
-              ? "Routing determined after compliance approval"
-              : order.status === "rejected" || order.status === "cancelled"
-              ? "Order not routed"
-              : "—"}
+            {order.status === "pending_compliance" || order.status === "draft"
+              ? "Routing can be pre-assigned or set after compliance approval"
+              : "Pending — select this order and click Route"}
           </div>
-        )}
-      </div>
-
-      {/* Fills */}
-      <div>
-        <div className="font-medium mb-2" style={{ color: "var(--altura-text-secondary)" }}>
-          Fills ({order.fills.length})
-        </div>
-        {order.fills.length === 0 ? (
-          <span style={{ color: "var(--altura-text-muted)" }}>No fills yet</span>
-        ) : (
-          <div className="space-y-1.5">
-            {order.fills.map((fill) => (
-              <div key={fill.id} className="flex items-center justify-between gap-4">
-                <span style={{ color: "var(--altura-text-muted)" }}>
-                  {new Date(fill.fill_time).toLocaleTimeString("en-NZ", { hour: "2-digit", minute: "2-digit" })}
-                </span>
-                <span style={{ color: "var(--altura-text-primary)" }}>
-                  {fill.fill_quantity.toLocaleString()} × {fill.fill_price.toFixed(2)}
-                </span>
-                <span style={{ color: "var(--altura-text-muted)" }}>${fill.commission}</span>
-              </div>
-            ))}
-            {order.avg_fill_price && (
-              <div className="pt-1 border-t flex justify-between" style={{ borderColor: "var(--altura-border)" }}>
-                <span className="font-medium" style={{ color: "var(--altura-text-secondary)" }}>Avg fill</span>
-                <span className="font-medium" style={{ color: "var(--altura-gold)" }}>
-                  {order.currency !== "NZD" ? `${order.currency} ` : "$"}{order.avg_fill_price.toFixed(2)}
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-        {order.notes && (
-          <div className="mt-3 italic" style={{ color: "var(--altura-text-muted)" }}>"{order.notes}"</div>
         )}
       </div>
     </div>
   );
 }
 
-// ─── Order table ──────────────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════════════════════
+// TAB 2 — LIVE ORDERS
+// ═══════════════════════════════════════════════════════════════════════════════
 
-function OrderTable({ orders }: { orders: OmsOrder[] }) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+function LiveOrdersTab() {
+  const [acceptedIds, setAcceptedIds] = useState<Set<string>>(new Set());
+  const [processConfirm, setProcessConfirm] = useState(false);
 
-  if (orders.length === 0) {
-    return (
-      <div className="altura-card px-5 py-12 text-center text-sm" style={{ color: "var(--altura-text-muted)" }}>
-        No orders match the selected filters
-      </div>
-    );
+  const liveOrders = useMemo(() =>
+    OMS_ORDERS.filter((o) => ["sent_to_broker", "partially_filled"].includes(o.status)),
+    []
+  );
+
+  const activeOrders = liveOrders.filter((o) => !acceptedIds.has(o.id));
+  const fullyFilled = activeOrders.filter((o) => o.filled_quantity >= o.quantity);
+  const partialFilled = activeOrders.filter((o) => o.filled_quantity > 0 && o.filled_quantity < o.quantity);
+  const sentNotFilled = activeOrders.filter((o) => o.filled_quantity === 0);
+
+  function acceptFills() {
+    setAcceptedIds((prev) => {
+      const next = new Set(prev);
+      fullyFilled.forEach((o) => next.add(o.id));
+      return next;
+    });
+    setProcessConfirm(false);
   }
 
   return (
-    <div className="altura-card overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr style={{ borderBottom: `1px solid var(--altura-border)` }}>
-              {["", "ID", "Fund", "Date", "Security", "Side", "Qty / Filled", "Value (NZD)", "Limit", "Compliance", "Route", "Status"].map((h) => (
-                <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider"
-                  style={{ color: "var(--altura-text-muted)" }}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {orders.map((o, i) => {
-              const isExpanded = expandedId === o.id;
-              const s = STATUS_STYLES[o.status];
-              const cr = o.compliance_result;
-              const DecIcon = cr ? DECISION_ICON[cr.decision] : null;
-              const fillPct = o.filled_quantity > 0 ? Math.round((o.filled_quantity / o.quantity) * 100) : 0;
-              const dest = getOrderDestination(o);
-              const destCfg = dest ? DESTINATION_CONFIG[dest] : null;
-              const holdingType = o.holding_type ?? getHoldingType(o.security_id);
+    <div className="space-y-4">
+      {/* Summary cards */}
+      <div className="grid grid-cols-4 gap-3">
+        {[
+          { label: "Live Orders",     value: activeOrders.length, color: "var(--altura-text-primary)" },
+          { label: "Sent to Broker",  value: sentNotFilled.length, color: "#60A5FA" },
+          { label: "Partial Fill",    value: partialFilled.length, color: "#FBBF24" },
+          { label: "Fully Filled",    value: fullyFilled.length,  color: "var(--status-positive)" },
+        ].map((m) => (
+          <div key={m.label} className="altura-card p-4">
+            <div className="text-xs mb-1" style={{ color: "var(--altura-text-muted)" }}>{m.label}</div>
+            <div className="text-2xl font-semibold" style={{ color: m.color }}>{m.value}</div>
+          </div>
+        ))}
+      </div>
 
-              return (
-                <>
+      {/* Process fills button */}
+      {fullyFilled.length > 0 && (
+        <div className="flex items-center gap-3">
+          {processConfirm ? (
+            <>
+              <span className="text-sm" style={{ color: "var(--altura-text-secondary)" }}>
+                Accept {fullyFilled.length} fully-filled {fullyFilled.length === 1 ? "order" : "orders"} and send to Ops for settlement?
+              </span>
+              <button onClick={acceptFills}
+                className="flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium"
+                style={{ backgroundColor: "rgba(34,197,94,0.12)", color: "var(--status-positive)", border: "1px solid rgba(34,197,94,0.25)" }}>
+                <Check className="h-3.5 w-3.5" /> Confirm
+              </button>
+              <button onClick={() => setProcessConfirm(false)}
+                className="text-xs px-3 py-1.5 rounded border"
+                style={{ borderColor: "var(--altura-border)", color: "var(--altura-text-muted)" }}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button onClick={() => setProcessConfirm(true)}
+              className="flex items-center gap-2 rounded px-4 py-2 text-sm font-medium"
+              style={{ backgroundColor: "var(--altura-gold)", color: "var(--altura-navy)" }}>
+              <ArrowDownToLine className="h-4 w-4" />
+              Accept Fills — Move {fullyFilled.length} to Ops / Settlement
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Live orders table */}
+      <div className="altura-card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr style={{ borderBottom: "1px solid var(--altura-border)" }}>
+                {["Order ID", "Fund", "Security", "Side", "Order Qty", "Filled", "% Filled", "Broker", "Status"].map((h) => (
+                  <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider"
+                    style={{ color: "var(--altura-text-muted)" }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {activeOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="px-5 py-10 text-center text-sm"
+                    style={{ color: "var(--altura-text-muted)" }}>
+                    No live orders
+                  </td>
+                </tr>
+              ) : activeOrders.map((o, i) => {
+                const fillPct = o.quantity > 0 ? (o.filled_quantity / o.quantity) * 100 : 0;
+                const isFull = o.filled_quantity >= o.quantity;
+
+                return (
                   <tr key={o.id}
-                    className="cursor-pointer hover:bg-white/[0.02] transition-colors"
                     style={{
-                      borderBottom: (!isExpanded && i < orders.length - 1) ? `1px solid var(--altura-border)` : undefined,
-                      backgroundColor: o.status === "rejected" ? "rgba(239,68,68,0.025)"
-                        : o.status === "pending_compliance" ? "rgba(245,158,11,0.015)"
-                        : holdingType !== "DIRECT_ASSET" ? "rgba(197,165,114,0.02)"
-                        : undefined,
-                    }}
-                    onClick={() => setExpandedId(isExpanded ? null : o.id)}>
-                    <td className="px-4 py-3 w-8">
-                      {isExpanded
-                        ? <ChevronDown className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />
-                        : <ChevronRight className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />}
-                    </td>
+                      borderBottom: i < activeOrders.length - 1 ? "1px solid var(--altura-border)" : undefined,
+                      backgroundColor: isFull ? "rgba(34,197,94,0.03)" : undefined,
+                    }}>
                     <td className="px-4 py-3 font-mono text-xs font-medium" style={{ color: "var(--altura-gold)" }}>{o.id}</td>
                     <td className="px-4 py-3">
                       <span className="font-mono text-xs font-bold" style={{ color: "var(--altura-text-secondary)" }}>
-                        {FUND_LABEL[o.fund_id]}
+                        {FUND_SHORT[o.fund_id] ?? o.fund_id}
                       </span>
-                    </td>
-                    <td className="px-4 py-3 text-xs" style={{ color: "var(--altura-text-muted)" }}>
-                      {formatDate(o.created_at.slice(0, 10))}
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-mono font-medium text-xs" style={{ color: "var(--altura-text-primary)" }}>{o.security_ticker}</div>
-                      <div className="text-xs truncate max-w-[100px]" style={{ color: "var(--altura-text-muted)" }}>{o.security_name}</div>
-                      {holdingType !== "DIRECT_ASSET" && (
-                        <div className="text-xs mt-0.5 font-medium"
-                          style={{ color: holdingType === "INTERNAL_FUND" ? "var(--altura-gold)" : "#A78BFA" }}>
-                          {holdingType === "INTERNAL_FUND" ? "Internal" : "External"}
-                        </div>
-                      )}
+                      <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{o.security_name}</div>
                     </td>
                     <td className="px-4 py-3">
                       <span className="rounded-full px-2 py-0.5 text-xs font-semibold uppercase"
@@ -404,507 +718,201 @@ function OrderTable({ orders }: { orders: OmsOrder[] }) {
                         {o.side}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs" style={{ color: "var(--altura-text-secondary)" }}>
+                    <td className="px-4 py-3 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
                       {o.quantity.toLocaleString()}
-                      {o.filled_quantity > 0 && (
-                        <>
-                          <span style={{ color: "var(--altura-text-muted)" }}> / </span>
-                          <span style={{ color: fillPct === 100 ? "var(--status-positive)" : "var(--status-warning)" }}>
-                            {o.filled_quantity.toLocaleString()} ({fillPct}%)
-                          </span>
-                        </>
+                    </td>
+                    <td className="px-4 py-3 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
+                      {o.filled_quantity.toLocaleString()}
+                      {o.avg_fill_price && (
+                        <div style={{ color: "var(--altura-text-muted)" }}>avg {o.avg_fill_price.toFixed(2)}</div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-xs font-medium" style={{ color: "var(--altura-gold)" }}>
-                      {formatNZD(o.estimated_value_nzd, true)}
-                    </td>
-                    <td className="px-4 py-3 text-xs" style={{ color: "var(--altura-text-secondary)" }}>
-                      {o.limit_price
-                        ? `${o.currency !== "NZD" ? o.currency + " " : "$"}${o.limit_price.toFixed(2)}`
-                        : <span style={{ color: "var(--altura-text-muted)" }}>MKT</span>}
-                    </td>
-                    <td className="px-4 py-3">
-                      {cr && DecIcon && (
-                        <span className="flex items-center gap-1 text-xs"
-                          style={{ color: DECISION_COLOR[cr.decision] }}>
-                          <DecIcon className="h-3.5 w-3.5" />
-                          {cr.decision.replace(/_/g, " ")}
+                    <td className="px-4 py-3" style={{ minWidth: 120 }}>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 rounded-full overflow-hidden" style={{ height: 6, backgroundColor: "rgba(255,255,255,0.08)" }}>
+                          <div className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${fillPct}%`,
+                              backgroundColor: isFull ? "var(--status-positive)" : fillPct > 50 ? "#FBBF24" : "#60A5FA",
+                            }} />
+                        </div>
+                        <span className="text-xs tabular-nums font-medium" style={{ color: isFull ? "var(--status-positive)" : "var(--altura-text-secondary)", minWidth: 32 }}>
+                          {fillPct.toFixed(0)}%
                         </span>
-                      )}
+                      </div>
                     </td>
-                    <td className="px-4 py-3">
-                      {destCfg ? (
-                        <span className="flex items-center gap-1 text-xs font-medium rounded-full px-2 py-0.5 w-fit"
-                          style={{ backgroundColor: destCfg.bg, color: destCfg.color }}>
-                          <destCfg.Icon className="h-3 w-3" />
-                          {destCfg.label.replace("→ ", "")}
-                        </span>
-                      ) : (
-                        <span style={{ color: "var(--altura-text-muted)" }} className="text-xs">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="rounded-full px-2 py-0.5 text-xs font-medium"
-                        style={{ backgroundColor: s.bg, color: s.color }}>
-                        {s.label}
-                      </span>
-                    </td>
+                    <td className="px-4 py-3 text-xs" style={{ color: "var(--altura-text-secondary)" }}>{o.broker}</td>
+                    <td className="px-4 py-3"><StatusBadge status={o.status} /></td>
                   </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
-                  {isExpanded && (
-                    <tr key={`${o.id}-detail`}
-                      style={{ borderBottom: i < orders.length - 1 ? `1px solid var(--altura-border)` : undefined }}>
-                      <td colSpan={12} className="px-4 py-4"
-                        style={{ backgroundColor: "var(--altura-navy-elevated)" }}>
-                        <OrderDetailPanel order={o} />
-                      </td>
-                    </tr>
-                  )}
-                </>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <div className="px-5 py-3 border-t text-xs" style={{ borderColor: "var(--altura-border)", color: "var(--altura-text-muted)" }}>
-        Showing {orders.length} order{orders.length !== 1 ? "s" : ""}
-      </div>
+      {/* Accepted / moved to ops */}
+      {acceptedIds.size > 0 && (
+        <div className="rounded-lg border px-4 py-3 text-xs flex items-center gap-2"
+          style={{ borderColor: "rgba(34,197,94,0.25)", backgroundColor: "rgba(34,197,94,0.05)", color: "var(--status-positive)" }}>
+          <CheckCircle2 className="h-4 w-4" />
+          {acceptedIds.size} {acceptedIds.size === 1 ? "order" : "orders"} accepted and sent to Ops / Back Office for settlement processing.
+        </div>
+      )}
     </div>
   );
 }
 
-// ─── New Order modal ──────────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════════════════════
+// TAB 3 — FILLED / SETTLED
+// ═══════════════════════════════════════════════════════════════════════════════
 
-interface NewOrderFormState {
-  fund_id: string;
-  security_id: string;
-  security_ticker: string;
-  security_name: string;
-  side: "buy" | "sell";
-  quantity: string;
-  price_type: "market" | "limit";
-  limit_price: string;
-  currency: string;
-  holding_type: HoldingType;
-  broker: string;
-  notes: string;
-}
+function HistoryTab() {
+  const [fundFilter, setFundFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
 
-type PipelineStage = "idle" | "universe" | "compliance" | "routing" | "done";
-
-interface PipelineResult {
-  universe: { passed: boolean; reason: string; universe_name?: string };
-  compliance: { decision: string; rules: string[] };
-  routing: OrderRoutingResult | null;
-}
-
-const MOCK_SECURITIES = [
-  { id: "s-fph",          ticker: "FPH.NZ",           name: "Fisher & Paykel Healthcare",   currency: "NZD", holding_type: "DIRECT_ASSET" as HoldingType },
-  { id: "s-spk",          ticker: "SPK.NZ",            name: "Spark New Zealand",             currency: "NZD", holding_type: "DIRECT_ASSET" as HoldingType },
-  { id: "s-aia",          ticker: "AIA.NZ",            name: "Auckland International Airport",currency: "NZD", holding_type: "DIRECT_ASSET" as HoldingType },
-  { id: "s-msft",         ticker: "MSFT",              name: "Microsoft Corporation",          currency: "USD", holding_type: "DIRECT_ASSET" as HoldingType },
-  { id: "s-nzgb28",       ticker: "NZGB28",            name: "NZ Govt Bond 4.50% 2028",        currency: "NZD", holding_type: "DIRECT_ASSET" as HoldingType },
-  { id: "s-pif-internal", ticker: "PIF (Internal)",    name: "Pacific Income Fund — Internal", currency: "NZD", holding_type: "INTERNAL_FUND" as HoldingType },
-  { id: "s-nzg-internal", ticker: "NZG (Internal)",    name: "NZ Growth Fund — Internal",      currency: "NZD", holding_type: "INTERNAL_FUND" as HoldingType },
-  { id: "s-msci-world",   ticker: "MSCI WORLD ETF",    name: "iShares MSCI World ETF",         currency: "USD", holding_type: "EXTERNAL_FUND" as HoldingType },
-];
-
-function NewOrderModal({ onClose }: { onClose: () => void }) {
-  const [form, setForm] = useState<NewOrderFormState>({
-    fund_id: "f-nzg",
-    security_id: "s-fph",
-    security_ticker: "FPH.NZ",
-    security_name: "Fisher & Paykel Healthcare",
-    side: "buy",
-    quantity: "10000",
-    price_type: "limit",
-    limit_price: "22.50",
-    currency: "NZD",
-    holding_type: "DIRECT_ASSET",
-    broker: "Forsyth Barr",
-    notes: "",
-  });
-
-  const [stage, setStage] = useState<PipelineStage>("idle");
-  const [result, setResult] = useState<PipelineResult | null>(null);
-
-  const setField = (k: keyof NewOrderFormState, v: string) => setForm((p) => ({ ...p, [k]: v }));
-
-  const handleSecurityChange = (secId: string) => {
-    const sec = MOCK_SECURITIES.find((s) => s.id === secId);
-    if (!sec) return;
-    setForm((p) => ({
-      ...p,
-      security_id: sec.id,
-      security_ticker: sec.ticker,
-      security_name: sec.name,
-      currency: sec.currency,
-      holding_type: sec.holding_type,
-    }));
-  };
-
-  const runPipeline = () => {
-    setStage("universe");
-    const qty = parseFloat(form.quantity) || 0;
-    const price = parseFloat(form.limit_price) || 22.50;
-    const valueNZD = qty * price * (form.currency === "USD" ? 1.626 : 1);
-    const fundAum = FUND_AUM[form.fund_id] ?? 100_000_000;
-
-    // Stage 1: universe check
-    setTimeout(() => {
-      const uResult = checkInvestableUniverse(
-        { security_id: form.security_id, fund_id: form.fund_id },
-        INVESTABLE_UNIVERSES
-      );
-
-      if (!uResult.passed) {
-        setResult({
-          universe: { passed: false, reason: uResult.reason, universe_name: uResult.universe_name },
-          compliance: { decision: "blocked", rules: ["Order blocked by universe check"] },
-          routing: null,
-        });
-        setStage("done");
-        return;
-      }
-
-      // Stage 2: compliance
-      setStage("compliance");
-      setTimeout(() => {
-        const cr = evaluateOrderCompliance(
-          "NEW-ORDER",
-          {
-            order_value_nzd: valueNZD,
-            fund_aum_nzd: fundAum,
-            position_weight_post_trade: 5.0,
-            asset_class: form.holding_type === "DIRECT_ASSET" ? "equity" : "equity",
-            order_side: form.side,
-            security_currency: form.currency,
-            security_exchange: form.currency === "NZD" ? "NZX" : "NASDAQ",
-            broker: form.broker,
-            order_source: "manual",
-          },
-          COMPLIANCE_ENGINE_RULES
-        );
-
-        // Stage 3: routing
-        setStage("routing");
-        setTimeout(() => {
-          let routing: OrderRoutingResult | null = null;
-          if (cr.decision !== "rejected") {
-            routing = routeOrder(
-              { id: "NEW-ORDER", security_id: form.security_id, status: "approved" },
-              form.holding_type
-            );
-          }
-
-          setResult({
-            universe: { passed: true, reason: uResult.reason },
-            compliance: {
-              decision: cr.decision,
-              rules: cr.rules_triggered.map((r) => `${r.rule_name} (${r.action.replace(/_/g, " ")})`),
-            },
-            routing,
-          });
-          setStage("done");
-        }, 600);
-      }, 700);
-    }, 600);
-  };
-
-  const destCfg = result?.routing ? DESTINATION_CONFIG[result.routing.destination] : null;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-start justify-end"
-      style={{ backgroundColor: "rgba(0,0,0,0.5)" }}>
-      <div className="h-full w-full max-w-2xl overflow-y-auto"
-        style={{ backgroundColor: "var(--altura-navy-elevated)", borderLeft: "1px solid var(--altura-border)" }}>
-        <div className="px-6 py-5 border-b flex items-center justify-between"
-          style={{ borderColor: "var(--altura-border)" }}>
-          <div>
-            <h2 className="text-base font-semibold" style={{ color: "var(--altura-text-primary)" }}>New Order</h2>
-            <p className="text-xs mt-0.5" style={{ color: "var(--altura-text-muted)" }}>
-              Universe check → Compliance gate → Route
-            </p>
-          </div>
-          <button onClick={onClose} className="text-xl leading-none" style={{ color: "var(--altura-text-muted)" }}>×</button>
-        </div>
-
-        <div className="px-6 py-5 space-y-4">
-          {/* Form */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs mb-1.5" style={{ color: "var(--altura-text-muted)" }}>Fund</label>
-              <select className="w-full rounded border px-3 py-2 text-sm"
-                style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}
-                value={form.fund_id} onChange={(e) => setField("fund_id", e.target.value)}>
-                {MOCK_FUNDS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs mb-1.5" style={{ color: "var(--altura-text-muted)" }}>Security</label>
-              <select className="w-full rounded border px-3 py-2 text-sm"
-                style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}
-                value={form.security_id} onChange={(e) => handleSecurityChange(e.target.value)}>
-                <optgroup label="Direct Assets">
-                  {MOCK_SECURITIES.filter((s) => s.holding_type === "DIRECT_ASSET").map((s) => (
-                    <option key={s.id} value={s.id}>{s.ticker} — {s.name}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="Internal Funds">
-                  {MOCK_SECURITIES.filter((s) => s.holding_type === "INTERNAL_FUND").map((s) => (
-                    <option key={s.id} value={s.id}>{s.ticker}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="External Funds">
-                  {MOCK_SECURITIES.filter((s) => s.holding_type === "EXTERNAL_FUND").map((s) => (
-                    <option key={s.id} value={s.id}>{s.ticker} — {s.name}</option>
-                  ))}
-                </optgroup>
-              </select>
-            </div>
-          </div>
-
-          {/* Holding type badge */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>Holding type:</span>
-            <span className="rounded-full px-2.5 py-0.5 text-xs font-medium"
-              style={{
-                backgroundColor: form.holding_type === "DIRECT_ASSET" ? "rgba(59,130,246,0.1)"
-                  : form.holding_type === "INTERNAL_FUND" ? "rgba(197,165,114,0.1)" : "rgba(139,92,246,0.1)",
-                color: form.holding_type === "DIRECT_ASSET" ? "#60A5FA"
-                  : form.holding_type === "INTERNAL_FUND" ? "var(--altura-gold)" : "#A78BFA",
-              }}>
-              {HOLDING_TYPE_LABEL[form.holding_type]}
-            </span>
-            {form.holding_type === "DIRECT_ASSET" && <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>→ Broker after approval</span>}
-            {form.holding_type === "INTERNAL_FUND" && <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>→ Operations after approval</span>}
-            {form.holding_type === "EXTERNAL_FUND" && <span className="text-xs" style={{ color: "var(--altura-text-muted)" }}>→ Back Office after approval</span>}
-          </div>
-
-          <div className="grid grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs mb-1.5" style={{ color: "var(--altura-text-muted)" }}>Side</label>
-              <select className="w-full rounded border px-3 py-2 text-sm"
-                style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}
-                value={form.side} onChange={(e) => setField("side", e.target.value as "buy" | "sell")}>
-                <option value="buy">Buy</option>
-                <option value="sell">Sell</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs mb-1.5" style={{ color: "var(--altura-text-muted)" }}>Quantity</label>
-              <input className="w-full rounded border px-3 py-2 text-sm"
-                style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}
-                type="number" value={form.quantity} onChange={(e) => setField("quantity", e.target.value)} />
-            </div>
-            <div>
-              <label className="block text-xs mb-1.5" style={{ color: "var(--altura-text-muted)" }}>Limit price ({form.currency})</label>
-              <input className="w-full rounded border px-3 py-2 text-sm"
-                style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}
-                type="number" step="0.01" value={form.limit_price}
-                onChange={(e) => setField("limit_price", e.target.value)}
-                disabled={form.price_type === "market"} />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs mb-1.5" style={{ color: "var(--altura-text-muted)" }}>Notes</label>
-            <input className="w-full rounded border px-3 py-2 text-sm"
-              style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}
-              placeholder="Optional order notes..."
-              value={form.notes} onChange={(e) => setField("notes", e.target.value)} />
-          </div>
-
-          {/* Pipeline button */}
-          <button
-            disabled={stage !== "idle" && stage !== "done"}
-            className="w-full rounded-lg px-4 py-2.5 text-sm font-medium transition-colors"
-            style={{
-              backgroundColor: stage === "idle" || stage === "done" ? "var(--altura-gold)" : "rgba(197,165,114,0.2)",
-              color: stage === "idle" || stage === "done" ? "var(--altura-navy)" : "var(--altura-gold)",
-            }}
-            onClick={stage === "done" ? () => { setStage("idle"); setResult(null); } : runPipeline}>
-            {stage === "idle" ? "Run Compliance Pipeline" : stage === "done" ? "Reset" : "Running..."}
-          </button>
-
-          {/* Pipeline visualization */}
-          {stage !== "idle" && (
-            <div className="space-y-3">
-              <div className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--altura-text-muted)" }}>
-                Order Pipeline
-              </div>
-
-              {/* Step 1: Universe check */}
-              <PipelineStep
-                label="1. Investable Universe Check"
-                status={stage === "universe" ? "running" : result ? (result.universe.passed ? "pass" : "fail") : "pending"}
-                detail={result ? result.universe.reason : undefined}
-                subDetail={!result?.universe.passed && result?.universe.universe_name
-                  ? `Universe: ${result.universe.universe_name}` : undefined}
-              />
-
-              <ArrowRight className="h-3 w-3 mx-auto" style={{ color: "var(--altura-text-muted)" }} />
-
-              {/* Step 2: Compliance rules */}
-              <PipelineStep
-                label="2. Compliance Rules Engine"
-                status={
-                  stage === "universe" ? "pending"
-                  : stage === "compliance" ? "running"
-                  : result?.compliance.decision === "blocked" ? "blocked"
-                  : result?.compliance.decision === "rejected" ? "fail"
-                  : result?.compliance.decision === "auto_approved" ? "pass"
-                  : result ? "warn"
-                  : "pending"
-                }
-                detail={result?.compliance.decision
-                  ? result.compliance.decision.replace(/_/g, " ")
-                  : undefined}
-                rules={result?.compliance.rules}
-              />
-
-              <ArrowRight className="h-3 w-3 mx-auto" style={{ color: "var(--altura-text-muted)" }} />
-
-              {/* Step 3: Routing */}
-              <PipelineStep
-                label="3. Order Routing"
-                status={
-                  stage === "universe" || stage === "compliance" ? "pending"
-                  : stage === "routing" ? "running"
-                  : result?.routing ? "pass"
-                  : result ? "blocked"
-                  : "pending"
-                }
-                detail={result?.routing
-                  ? `${DESTINATION_CONFIG[result.routing.destination].label} — ${HOLDING_TYPE_LABEL[result.routing.holding_type]}`
-                  : result ? "Not routed — order rejected or blocked" : undefined}
-                destCfg={destCfg ?? undefined}
-              />
-            </div>
-          )}
-
-          {/* Submit (only show when pipeline passed) */}
-          {stage === "done" && result?.routing && (
-            <div className="border-t pt-4 space-y-3" style={{ borderColor: "var(--altura-border)" }}>
-              <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>
-                {result.compliance.decision === "auto_approved"
-                  ? "Order will be auto-approved and routed immediately."
-                  : "Order will be submitted to compliance queue for manual review before routing."}
-              </div>
-              <button
-                onClick={onClose}
-                className="w-full rounded-lg px-4 py-2.5 text-sm font-medium border"
-                style={{
-                  backgroundColor: "rgba(34,197,94,0.1)",
-                  borderColor: "rgba(34,197,94,0.3)",
-                  color: "var(--status-positive)",
-                }}>
-                Submit Order
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+  const historyOrders = useMemo(() =>
+    OMS_ORDERS.filter((o) => ["filled", "settled", "cancelled", "rejected"].includes(o.status)),
+    []
   );
-}
 
-// ─── Pipeline step component ──────────────────────────────────────────────────
+  const filtered = useMemo(() => {
+    let orders = historyOrders;
+    if (fundFilter !== "all") orders = orders.filter((o) => o.fund_id === fundFilter);
+    if (statusFilter !== "all") orders = orders.filter((o) => o.status === statusFilter);
+    return orders;
+  }, [historyOrders, fundFilter, statusFilter]);
 
-function PipelineStep({ label, status, detail, subDetail, rules, destCfg }: {
-  label: string;
-  status: "pending" | "running" | "pass" | "fail" | "warn" | "blocked";
-  detail?: string;
-  subDetail?: string;
-  rules?: string[];
-  destCfg?: { label: string; bg: string; color: string; Icon: React.ElementType };
-}) {
-  const STATUS_CFG = {
-    pending: { bg: "rgba(148,163,184,0.06)", border: "var(--altura-border)", dot: "var(--altura-text-muted)", label: "Waiting" },
-    running: { bg: "rgba(59,130,246,0.06)",  border: "rgba(59,130,246,0.3)", dot: "#60A5FA", label: "Running..." },
-    pass:    { bg: "rgba(34,197,94,0.06)",   border: "rgba(34,197,94,0.25)", dot: "var(--status-positive)", label: "Passed" },
-    fail:    { bg: "rgba(239,68,68,0.06)",   border: "rgba(239,68,68,0.25)", dot: "var(--status-negative)", label: "Failed" },
-    warn:    { bg: "rgba(245,158,11,0.06)",  border: "rgba(245,158,11,0.25)",dot: "var(--status-warning)", label: "Review Required" },
-    blocked: { bg: "rgba(148,163,184,0.04)", border: "var(--altura-border)", dot: "var(--altura-text-muted)", label: "Blocked" },
-  };
-  const cfg = STATUS_CFG[status];
   return (
-    <div className="rounded-lg border px-4 py-3"
-      style={{ backgroundColor: cfg.bg, borderColor: cfg.border }}>
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium" style={{ color: "var(--altura-text-primary)" }}>{label}</span>
-        <span className="text-xs font-medium rounded-full px-2 py-0.5"
-          style={{ backgroundColor: cfg.bg, color: cfg.dot, border: `1px solid ${cfg.border}` }}>
-          {cfg.label}
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <select value={fundFilter} onChange={(e) => setFundFilter(e.target.value)}
+          className="rounded border px-2 py-1.5 text-xs"
+          style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}>
+          <option value="all">All Funds</option>
+          {Object.entries(FUND_SHORT).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded border px-2 py-1.5 text-xs"
+          style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-secondary)" }}>
+          <option value="all">All Statuses</option>
+          <option value="filled">Filled</option>
+          <option value="settled">Settled</option>
+          <option value="rejected">Rejected</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <span className="text-xs ml-auto" style={{ color: "var(--altura-text-muted)" }}>
+          {filtered.length} orders
         </span>
       </div>
-      {detail && (
-        <div className="mt-1 text-xs capitalize" style={{ color: "var(--altura-text-secondary)" }}>{detail}</div>
-      )}
-      {subDetail && (
-        <div className="mt-0.5 text-xs" style={{ color: "var(--altura-text-muted)" }}>{subDetail}</div>
-      )}
-      {rules && rules.length > 0 && (
-        <div className="mt-1.5 space-y-0.5">
-          {rules.map((r, i) => (
-            <div key={i} className="text-xs" style={{ color: "var(--altura-text-muted)" }}>· {r}</div>
-          ))}
+
+      <div className="altura-card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr style={{ borderBottom: "1px solid var(--altura-border)" }}>
+                {["Order ID", "Fund", "Security", "Side", "Qty", "Avg Fill", "Value (NZD)", "Broker", "Trade Date", "Status"].map((h) => (
+                  <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider"
+                    style={{ color: "var(--altura-text-muted)" }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={10} className="px-5 py-10 text-center text-sm"
+                    style={{ color: "var(--altura-text-muted)" }}>
+                    No history orders match the selected filter
+                  </td>
+                </tr>
+              ) : filtered.map((o, i) => (
+                <tr key={o.id}
+                  style={{
+                    borderBottom: i < filtered.length - 1 ? "1px solid var(--altura-border)" : undefined,
+                    opacity: o.status === "cancelled" || o.status === "rejected" ? 0.65 : 1,
+                  }}>
+                  <td className="px-4 py-3 font-mono text-xs font-medium" style={{ color: "var(--altura-gold)" }}>{o.id}</td>
+                  <td className="px-4 py-3">
+                    <span className="font-mono text-xs font-bold" style={{ color: "var(--altura-text-secondary)" }}>
+                      {FUND_SHORT[o.fund_id] ?? o.fund_id}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="font-mono font-medium text-xs" style={{ color: "var(--altura-text-primary)" }}>{o.security_ticker}</div>
+                    <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{o.security_name}</div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className="rounded-full px-2 py-0.5 text-xs font-semibold uppercase"
+                      style={{
+                        backgroundColor: o.side === "buy" ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)",
+                        color: o.side === "buy" ? "var(--status-positive)" : "var(--status-negative)",
+                      }}>
+                      {o.side}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
+                    {o.quantity.toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
+                    {o.avg_fill_price ? `${o.currency !== "NZD" ? o.currency + " " : "$"}${o.avg_fill_price.toFixed(2)}` : "—"}
+                  </td>
+                  <td className="px-4 py-3 text-xs tabular-nums font-medium" style={{ color: "var(--altura-text-primary)" }}>
+                    {formatNZD(o.estimated_value_nzd)}
+                  </td>
+                  <td className="px-4 py-3 text-xs" style={{ color: "var(--altura-text-secondary)" }}>{o.broker || "—"}</td>
+                  <td className="px-4 py-3 text-xs" style={{ color: "var(--altura-text-muted)" }}>
+                    {o.trade_date ? formatDate(o.trade_date) : "—"}
+                  </td>
+                  <td className="px-4 py-3"><StatusBadge status={o.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      )}
-      {destCfg && (
-        <div className="mt-2 flex items-center gap-2 text-xs font-medium"
-          style={{ color: destCfg.color }}>
-          <destCfg.Icon className="h-3.5 w-3.5" />
-          {destCfg.label}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
 
-// ─── Page ─────────────────────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════════════════════
+// PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const PAGE_TABS = [
+  { id: "queue",   label: "Order Queue" },
+  { id: "live",    label: "Live Orders" },
+  { id: "history", label: "Filled / Settled" },
+];
 
 export default function OrdersPage() {
-  const [filters, setFilters] = useState<Filters>({ fund: "all", status: "all", side: "all" });
-  const [showNewOrder, setShowNewOrder] = useState(false);
+  const [activeTab, setActiveTab] = useState("queue");
 
-  const filteredOrders = OMS_ORDERS.filter((o) => {
-    if (filters.fund !== "all" && o.fund_id !== filters.fund) return false;
-    if (filters.side !== "all" && o.side !== filters.side) return false;
-    switch (filters.status) {
-      case "pending_compliance": return o.status === "pending_compliance";
-      case "active": return ["approved", "sent_to_broker", "partially_filled"].includes(o.status);
-      case "filled_settled": return ["filled", "settled"].includes(o.status);
-      case "rejected_cancelled": return ["rejected", "cancelled"].includes(o.status);
-      default: return true;
-    }
-  }).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const queueCount = OMS_ORDERS.filter((o) => ["draft", "pending_compliance", "approved"].includes(o.status)).length;
+  const liveCount  = OMS_ORDERS.filter((o) => ["sent_to_broker", "partially_filled"].includes(o.status)).length;
+
+  const tabs = PAGE_TABS.map((t) => ({
+    ...t,
+    badge: t.id === "queue" ? queueCount : t.id === "live" ? liveCount : undefined,
+  }));
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight" style={{ color: "var(--altura-text-primary)" }}>
-            Orders
-          </h1>
-          <p className="text-sm mt-1" style={{ color: "var(--altura-text-secondary)" }}>
-            Cross-fund order blotter — full lifecycle view
-          </p>
-        </div>
-        <button
-          onClick={() => setShowNewOrder(true)}
-          className="flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors"
-          style={{ backgroundColor: "rgba(197,165,114,0.12)", color: "var(--altura-gold)", border: "1px solid var(--altura-gold-muted)" }}>
-          <Plus className="h-4 w-4" />
-          New Order
-        </button>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight" style={{ color: "var(--altura-text-primary)" }}>
+          Orders
+        </h1>
+        <p className="text-sm mt-1" style={{ color: "var(--altura-text-secondary)" }}>
+          Order queue, live execution tracking, and trade history
+        </p>
       </div>
 
-      <BlotterMetrics orders={OMS_ORDERS} />
-      <FiltersBar filters={filters} onChange={setFilters} allOrders={OMS_ORDERS} />
-      <OrderTable orders={filteredOrders} />
+      <Tabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
 
-      {showNewOrder && <NewOrderModal onClose={() => setShowNewOrder(false)} />}
+      <div>
+        {activeTab === "queue"   && <OrderQueueTab />}
+        {activeTab === "live"    && <LiveOrdersTab />}
+        {activeTab === "history" && <HistoryTab />}
+      </div>
     </div>
   );
 }

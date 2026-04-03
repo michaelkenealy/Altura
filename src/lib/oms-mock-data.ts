@@ -12,6 +12,8 @@ import type {
   FxOrder,
   InvestableUniverse,
   HoldingType,
+  PmTradingLimit,
+  OrgAuthorityConfig,
 } from "@/types/orders";
 import type {
   CorporateAction,
@@ -150,6 +152,54 @@ export const COMMISSION_RATES: CommissionRate[] = [
   { market: "Derivatives (NZX)",  rate_bps: 0, min_nzd: 0,   per_contract: "$2.50 NZD/contract", notes: "Per-contract rate" },
   { market: "Derivatives (CBOE)", rate_bps: 0, min_nzd: 0,   per_contract: "USD $1.50/contract", notes: "Per-contract rate" },
 ];
+
+// ─── PM Users ─────────────────────────────────────────────────────────────────
+
+export interface PmUser {
+  id: string;
+  name: string;
+  role: string;
+  email: string;
+}
+
+export const PM_USERS: PmUser[] = [
+  { id: "user-jt-001", name: "James Tait",  role: "portfolio_manager", email: "j.tait@altura.nz" },
+  { id: "user-rk-001", name: "Rachel Kim",  role: "portfolio_manager", email: "r.kim@altura.nz" },
+  { id: "user-sc-001", name: "Sarah Chen",  role: "compliance",        email: "s.chen@altura.nz" },
+  { id: "user-lp-001", name: "Lisa Park",   role: "operations",        email: "l.park@altura.nz" },
+  { id: "user-mk-001", name: "Mike K",      role: "master",            email: "mike@altura.nz" },
+];
+
+// ─── PM Trading Limits ────────────────────────────────────────────────────────
+
+export const PM_TRADING_LIMITS: PmTradingLimit[] = [
+  {
+    pm_id: "user-jt-001",
+    pm_name: "James Tait",
+    allowed_fund_ids: ["f-nzg", "f-ghf"],
+    allowed_markets: ["NZX", "ASX", "NASDAQ", "NYSE", "LSE"],
+    max_single_order_nzd: 2_000_000,
+    max_daily_nzd: 10_000_000,
+  },
+  {
+    pm_id: "user-rk-001",
+    pm_name: "Rachel Kim",
+    allowed_fund_ids: ["f-pif"],
+    allowed_markets: ["NZX", "Fixed Income"],
+    max_single_order_nzd: 5_000_000,
+    max_daily_nzd: 15_000_000,
+  },
+];
+
+// ─── Org Authority Configuration ──────────────────────────────────────────────
+
+export const ORG_AUTHORITY_CONFIG: OrgAuthorityConfig = {
+  ultimate_authority_role: "compliance",
+  ultimate_authority_user_id: "user-sc-001",
+  ultimate_authority_name: "Sarah Chen",
+  super_user_id: "user-mk-001",
+  super_user_name: "Mike K",
+};
 
 // ─── Compliance Engine Rules ──────────────────────────────────────────────────
 
@@ -435,9 +485,17 @@ export const OMS_ORDERS: OmsOrder[] = [
     trade_date: "2026-04-01",
     settlement_date: "2026-04-03",
     created_by: "James Tait",
+    created_by_id: "user-jt-001",
     created_at: "2026-04-01T08:55:00Z",
     submitted_at: "2026-04-01T09:00:00Z",
+    compliance_checked_at: "2026-04-01T09:00:00Z",
     compliance_reviewed_at: "2026-04-01T09:00:00Z",
+    compliance_decision_by: "auto-approved: Small Trade Fast Track",
+    compliance_decision_by_id: "system",
+    approved_at: "2026-04-01T09:00:00Z",
+    routed_by: "James Tait",
+    routed_by_id: "user-jt-001",
+    routed_at: "2026-04-01T09:00:30Z",
     sent_to_broker_at: "2026-04-01T09:01:00Z",
     first_fill_at: "2026-04-01T10:12:00Z",
     filled_at: "2026-04-01T10:45:00Z",
@@ -466,9 +524,17 @@ export const OMS_ORDERS: OmsOrder[] = [
     total_commission: 0,
     compliance_result: CR_RESULTS["ORD-102"],
     created_by: "James Tait",
+    created_by_id: "user-jt-001",
     created_at: "2026-04-01T09:05:00Z",
     submitted_at: "2026-04-01T09:10:00Z",
+    compliance_checked_at: "2026-04-01T09:10:00Z",
     compliance_reviewed_at: "2026-04-01T11:05:00Z",
+    compliance_decision_by: "Sarah Chen",
+    compliance_decision_by_id: "user-sc-001",
+    approved_at: "2026-04-01T11:05:00Z",
+    routed_by: "James Tait",
+    routed_by_id: "user-jt-001",
+    routed_at: "2026-04-01T11:08:00Z",
     sent_to_broker_at: "2026-04-01T11:10:00Z",
     source: "rebalancing",
     notes: "AIA drifting below target — rebalance buy",
@@ -801,9 +867,14 @@ export const OMS_ORDERS: OmsOrder[] = [
     total_commission: 0,
     compliance_result: CR_RESULTS_NEW["ORD-501"],
     created_by: "James Tait",
+    created_by_id: "user-jt-001",
     created_at: "2026-04-03T08:25:00Z",
     submitted_at: "2026-04-03T08:30:00Z",
+    compliance_checked_at: "2026-04-03T08:30:00Z",
     compliance_reviewed_at: "2026-04-03T08:30:00Z",
+    compliance_decision_by: "auto-approved: Small Trade Fast Track",
+    compliance_decision_by_id: "system",
+    approved_at: "2026-04-03T08:30:05Z",
     source: "rebalancing",
     notes: "FPH below target in NZG — rebalance buy",
   },
@@ -828,9 +899,14 @@ export const OMS_ORDERS: OmsOrder[] = [
     total_commission: 0,
     compliance_result: CR_RESULTS_NEW["ORD-502"],
     created_by: "Rachel Kim",
+    created_by_id: "user-rk-001",
     created_at: "2026-04-03T08:30:00Z",
     submitted_at: "2026-04-03T08:35:00Z",
+    compliance_checked_at: "2026-04-03T08:35:00Z",
     compliance_reviewed_at: "2026-04-03T09:15:00Z",
+    compliance_decision_by: "Sarah Chen",
+    compliance_decision_by_id: "user-sc-001",
+    approved_at: "2026-04-03T09:15:30Z",
     source: "rebalancing",
     notes: "FPH cross-fund accumulation from PIF rebalance",
   },
@@ -855,9 +931,14 @@ export const OMS_ORDERS: OmsOrder[] = [
     total_commission: 0,
     compliance_result: CR_RESULTS_NEW["ORD-503"],
     created_by: "James Tait",
+    created_by_id: "user-jt-001",
     created_at: "2026-04-03T08:35:00Z",
     submitted_at: "2026-04-03T08:40:00Z",
+    compliance_checked_at: "2026-04-03T08:40:00Z",
     compliance_reviewed_at: "2026-04-03T09:30:00Z",
+    compliance_decision_by: "Sarah Chen",
+    compliance_decision_by_id: "user-sc-001",
+    approved_at: "2026-04-03T09:30:10Z",
     source: "manual",
     notes: "Adding AIA to GHF for NZ income and yield exposure",
   },

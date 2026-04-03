@@ -3,10 +3,14 @@
 import { useState } from "react";
 import {
   Save, Wifi, WifiOff, Layers, Building2, Package, Send,
-  ChevronDown, ChevronRight, Pencil, Check, X,
+  ChevronDown, ChevronRight, Pencil, Check, X, Shield, Plus, Trash2,
 } from "lucide-react";
 import { Tabs } from "@/components/ui/Tabs";
-import { BROKERS, COMMISSION_RATES, type BrokerConfig, type CommissionRate } from "@/lib/oms-mock-data";
+import {
+  BROKERS, COMMISSION_RATES, PM_TRADING_LIMITS, PM_USERS, ORG_AUTHORITY_CONFIG,
+  type BrokerConfig, type CommissionRate,
+} from "@/lib/oms-mock-data";
+import type { PmTradingLimit, OrgAuthorityConfig } from "@/types/orders";
 
 // ─── Tab 1: General ───────────────────────────────────────────────────────────
 
@@ -492,13 +496,315 @@ function CommissionTab() {
   );
 }
 
+// ─── Tab 5: PM Trading Limits ─────────────────────────────────────────────────
+
+const FUND_SHORT_MAP: Record<string, string> = {
+  "f-nzg": "NZ Growth Fund (NZG)",
+  "f-pif": "Pacific Income Fund (PIF)",
+  "f-ghf": "Global Hedge Fund (GHF)",
+};
+
+const MARKET_OPTIONS = ["NZX", "ASX", "NASDAQ", "NYSE", "LSE", "Fixed Income", "FX", "CBOE"];
+const AUTHORITY_ROLE_LABELS: Record<OrgAuthorityConfig["ultimate_authority_role"], string> = {
+  portfolio_manager: "Portfolio Manager",
+  compliance: "Compliance Officer",
+  master: "Master / CIO",
+};
+
+function PmLimitsTab() {
+  const [limits, setLimits] = useState<PmTradingLimit[]>(PM_TRADING_LIMITS);
+  const [authorityConfig, setAuthorityConfig] = useState<OrgAuthorityConfig>(ORG_AUTHORITY_CONFIG);
+  const [editingPmId, setEditingPmId] = useState<string | null>(null);
+  const [editBuf, setEditBuf] = useState<Partial<PmTradingLimit>>({});
+  const [saved, setSaved] = useState<string | null>(null);
+
+  const pmUsers = PM_USERS.filter((u) => u.role === "portfolio_manager");
+
+  const startEdit = (l: PmTradingLimit) => { setEditingPmId(l.pm_id); setEditBuf({ ...l }); };
+  const cancelEdit = () => { setEditingPmId(null); setEditBuf({}); };
+  const saveEdit = (pmId: string) => {
+    setLimits((prev) => prev.map((l) => l.pm_id === pmId ? { ...l, ...editBuf } as PmTradingLimit : l));
+    setEditingPmId(null);
+    setEditBuf({});
+    setSaved(pmId);
+    setTimeout(() => setSaved(null), 1500);
+  };
+
+  function toggleMarket(market: string) {
+    const current = editBuf.allowed_markets ?? [];
+    const next = current.includes(market)
+      ? current.filter((m) => m !== market)
+      : [...current, market];
+    setEditBuf((p) => ({ ...p, allowed_markets: next }));
+  }
+
+  function toggleFund(fundId: string) {
+    const current = editBuf.allowed_fund_ids ?? [];
+    const next = current.includes(fundId)
+      ? current.filter((f) => f !== fundId)
+      : [...current, fundId];
+    setEditBuf((p) => ({ ...p, allowed_fund_ids: next }));
+  }
+
+  const saveAuthority = () => {
+    setSaved("authority");
+    setTimeout(() => setSaved(null), 1500);
+  };
+
+  return (
+    <div className="space-y-6 max-w-3xl">
+      {/* Info */}
+      <div className="rounded-lg border px-4 py-3 text-xs"
+        style={{ borderColor: "var(--altura-border)", backgroundColor: "rgba(59,130,246,0.04)", color: "var(--altura-text-muted)" }}>
+        <strong style={{ color: "var(--altura-text-secondary)" }}>PM Trading Limits</strong> control which funds, markets, and order sizes each
+        Portfolio Manager is permitted to trade. Limits are checked at order creation and at the compliance gate.
+        Orders outside these limits are flagged for manual review. The "Ultimate Authority" role can approve anything.
+      </div>
+
+      {/* Per-PM limits */}
+      <div className="altura-card overflow-hidden">
+        <div className="px-5 py-4 border-b" style={{ borderColor: "var(--altura-border)" }}>
+          <h3 className="text-sm font-semibold" style={{ color: "var(--altura-text-primary)" }}>Per-PM Permissions</h3>
+          <p className="text-xs mt-0.5" style={{ color: "var(--altura-text-muted)" }}>
+            Configure fund access, market permissions, and order size limits for each Portfolio Manager.
+          </p>
+        </div>
+
+        {pmUsers.length === 0 ? (
+          <div className="px-5 py-8 text-sm text-center" style={{ color: "var(--altura-text-muted)" }}>
+            No Portfolio Managers found
+          </div>
+        ) : pmUsers.map((user) => {
+          const limit = limits.find((l) => l.pm_id === user.id);
+          const isEditing = editingPmId === user.id;
+          const isSaved = saved === user.id;
+          const hasLimit = !!limit;
+
+          return (
+            <div key={user.id} className="border-b last:border-b-0" style={{ borderColor: "var(--altura-border)" }}>
+              <div className="px-5 py-4">
+                {/* Header row */}
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold" style={{ color: "var(--altura-text-primary)" }}>{user.name}</span>
+                      {isSaved && <span className="text-xs flex items-center gap-1" style={{ color: "var(--status-positive)" }}><Check className="h-3 w-3" /> Saved</span>}
+                    </div>
+                    <div className="text-xs mt-0.5" style={{ color: "var(--altura-text-muted)" }}>{user.email}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isEditing ? (
+                      <>
+                        <button onClick={() => saveEdit(user.id)}
+                          className="flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium"
+                          style={{ backgroundColor: "rgba(34,197,94,0.12)", color: "var(--status-positive)", border: "1px solid rgba(34,197,94,0.25)" }}>
+                          <Check className="h-3 w-3" /> Save
+                        </button>
+                        <button onClick={cancelEdit}
+                          className="flex items-center gap-1 rounded px-2.5 py-1 text-xs"
+                          style={{ color: "var(--altura-text-muted)" }}>
+                          <X className="h-3 w-3" /> Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button onClick={() => startEdit(limit ?? { pm_id: user.id, pm_name: user.name, allowed_fund_ids: [], allowed_markets: [], max_single_order_nzd: 1_000_000, max_daily_nzd: 5_000_000 })}
+                        className="flex items-center gap-1 rounded px-2.5 py-1 text-xs border"
+                        style={{ borderColor: "var(--altura-border)", color: "var(--altura-text-muted)" }}>
+                        <Pencil className="h-3 w-3" /> {hasLimit ? "Edit" : "Set Limits"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {isEditing ? (
+                  <div className="space-y-4 pt-2">
+                    {/* Allowed funds */}
+                    <div>
+                      <label className="block text-xs font-medium mb-2" style={{ color: "var(--altura-text-secondary)" }}>Allowed Funds</label>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(FUND_SHORT_MAP).map(([id, name]) => {
+                          const allowed = (editBuf.allowed_fund_ids ?? []).includes(id);
+                          return (
+                            <button key={id} onClick={() => toggleFund(id)}
+                              className="rounded-full px-3 py-1 text-xs font-medium transition-colors"
+                              style={{
+                                backgroundColor: allowed ? "rgba(197,165,114,0.15)" : "rgba(255,255,255,0.04)",
+                                color: allowed ? "var(--altura-gold)" : "var(--altura-text-muted)",
+                                border: `1px solid ${allowed ? "var(--altura-gold-muted)" : "var(--altura-border)"}`,
+                              }}>
+                              {name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Allowed markets */}
+                    <div>
+                      <label className="block text-xs font-medium mb-2" style={{ color: "var(--altura-text-secondary)" }}>Allowed Markets</label>
+                      <div className="flex flex-wrap gap-2">
+                        {MARKET_OPTIONS.map((market) => {
+                          const allowed = (editBuf.allowed_markets ?? []).includes(market);
+                          return (
+                            <button key={market} onClick={() => toggleMarket(market)}
+                              className="rounded-full px-3 py-1 text-xs font-medium transition-colors"
+                              style={{
+                                backgroundColor: allowed ? "rgba(59,130,246,0.12)" : "rgba(255,255,255,0.04)",
+                                color: allowed ? "var(--status-info)" : "var(--altura-text-muted)",
+                                border: `1px solid ${allowed ? "rgba(59,130,246,0.25)" : "var(--altura-border)"}`,
+                              }}>
+                              {market}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Dollar limits */}
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium mb-1.5" style={{ color: "var(--altura-text-secondary)" }}>
+                          Max Single Order (NZD)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm" style={{ color: "var(--altura-text-muted)" }}>$</span>
+                          <input type="number" value={editBuf.max_single_order_nzd ?? 0}
+                            onChange={(e) => setEditBuf((p) => ({ ...p, max_single_order_nzd: Number(e.target.value) }))}
+                            className="rounded-md border px-3 py-2 text-sm w-full"
+                            style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }} />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1.5" style={{ color: "var(--altura-text-secondary)" }}>
+                          Max Daily Total (NZD)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm" style={{ color: "var(--altura-text-muted)" }}>$</span>
+                          <input type="number" value={editBuf.max_daily_nzd ?? 0}
+                            onChange={(e) => setEditBuf((p) => ({ ...p, max_daily_nzd: Number(e.target.value) }))}
+                            className="rounded-md border px-3 py-2 text-sm w-full"
+                            style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }} />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : hasLimit ? (
+                  <div className="grid grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <div className="font-medium mb-1" style={{ color: "var(--altura-text-muted)" }}>Funds</div>
+                      <div className="flex flex-wrap gap-1">
+                        {limit!.allowed_fund_ids.map((id) => (
+                          <span key={id} className="rounded-full px-2 py-0.5 font-medium"
+                            style={{ backgroundColor: "rgba(197,165,114,0.12)", color: "var(--altura-gold)" }}>
+                            {id.replace("f-", "").toUpperCase()}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-medium mb-1" style={{ color: "var(--altura-text-muted)" }}>Markets</div>
+                      <div className="flex flex-wrap gap-1">
+                        {limit!.allowed_markets.map((m) => (
+                          <span key={m} className="rounded-full px-2 py-0.5"
+                            style={{ backgroundColor: "rgba(59,130,246,0.1)", color: "var(--status-info)" }}>
+                            {m}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-medium mb-1" style={{ color: "var(--altura-text-muted)" }}>Order Limits</div>
+                      <div className="space-y-0.5">
+                        <div style={{ color: "var(--altura-text-secondary)" }}>
+                          Single: <span className="font-medium">${(limit!.max_single_order_nzd / 1_000_000).toFixed(1)}M NZD</span>
+                        </div>
+                        <div style={{ color: "var(--altura-text-secondary)" }}>
+                          Daily: <span className="font-medium">${(limit!.max_daily_nzd / 1_000_000).toFixed(0)}M NZD</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>
+                    No trading limits configured — PM has unrestricted access. Click "Set Limits" to configure.
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Ultimate authority configuration */}
+      <div className="altura-card p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <Shield className="h-4 w-4" style={{ color: "var(--altura-gold)" }} />
+          <h3 className="text-sm font-semibold" style={{ color: "var(--altura-text-primary)" }}>Ultimate Authority</h3>
+        </div>
+        <p className="text-xs" style={{ color: "var(--altura-text-muted)" }}>
+          The "Ultimate Authority" role can approve any order regardless of trading limits. Configurable per client.
+          The "Super User" is assigned by the Superadmin and has authority over all aspects of the platform.
+        </p>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium mb-1.5" style={{ color: "var(--altura-text-secondary)" }}>
+              Ultimate Authority Role
+            </label>
+            <select
+              value={authorityConfig.ultimate_authority_role}
+              onChange={(e) => setAuthorityConfig((p) => ({ ...p, ultimate_authority_role: e.target.value as OrgAuthorityConfig["ultimate_authority_role"] }))}
+              className="w-full rounded-md border px-3 py-2 text-sm"
+              style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }}>
+              {(Object.entries(AUTHORITY_ROLE_LABELS) as [OrgAuthorityConfig["ultimate_authority_role"], string][]).map(([k, v]) => (
+                <option key={k} value={k}>{v}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1.5" style={{ color: "var(--altura-text-secondary)" }}>
+              Named Authority (optional)
+            </label>
+            <input
+              value={authorityConfig.ultimate_authority_name ?? ""}
+              onChange={(e) => setAuthorityConfig((p) => ({ ...p, ultimate_authority_name: e.target.value }))}
+              placeholder="e.g. Sarah Chen"
+              className="w-full rounded-md border px-3 py-2 text-sm"
+              style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }} />
+          </div>
+        </div>
+
+        <div className="rounded-lg border px-4 py-3 text-xs"
+          style={{ borderColor: "rgba(197,165,114,0.2)", backgroundColor: "rgba(197,165,114,0.05)" }}>
+          <div className="font-medium mb-1" style={{ color: "var(--altura-gold)" }}>Super User (Assigned by Superadmin)</div>
+          <div style={{ color: "var(--altura-text-secondary)" }}>
+            {authorityConfig.super_user_name} — has authority over all platform aspects for this organisation.
+            Contact your Superadmin to change this.
+          </div>
+        </div>
+
+        <button onClick={saveAuthority}
+          className="flex items-center gap-2 rounded-md px-5 py-2 text-sm font-medium transition-colors"
+          style={{
+            backgroundColor: saved === "authority" ? "rgba(34,197,94,0.15)" : "var(--altura-gold)",
+            color: saved === "authority" ? "var(--status-positive)" : "var(--altura-navy)",
+          }}>
+          {saved === "authority" ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+          {saved === "authority" ? "Saved" : "Save Authority Settings"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ─── Page ──────────────────────────────────────────────────────────────────────
 
 const SETTINGS_TABS = [
-  { id: "general",     label: "General" },
-  { id: "oms",         label: "OMS Settings" },
-  { id: "brokers",     label: "Brokers" },
-  { id: "commission",  label: "Commission Rates" },
+  { id: "general",    label: "General" },
+  { id: "oms",        label: "OMS Settings" },
+  { id: "brokers",    label: "Brokers" },
+  { id: "commission", label: "Commission Rates" },
+  { id: "pm_limits",  label: "PM Trading Limits" },
 ];
 
 export default function SettingsPage() {
@@ -520,6 +826,7 @@ export default function SettingsPage() {
         {activeTab === "oms"        && <OmsSettingsTab />}
         {activeTab === "brokers"    && <BrokersTab />}
         {activeTab === "commission" && <CommissionTab />}
+        {activeTab === "pm_limits"  && <PmLimitsTab />}
       </div>
     </div>
   );
