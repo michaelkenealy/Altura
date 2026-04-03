@@ -223,3 +223,35 @@ export const HOLDING_FIELDS = {
   DAILY_PNL_PCT:    "daily_pnl_pct",
   AS_OF_DATE:       "as_of_date",
 } as const;
+
+// =============================================================================
+// Cash Flow Item / Projection — interfaces for mock data and components
+// =============================================================================
+
+export interface CashFlowItem {
+  id: string;
+  fund_id: string;
+  type: string;
+  accrual_date: string;
+  settlement_date: string;
+  amount: number;
+  currency: string;
+  amount_nzd: number;
+  counterparty: string;
+  reference_id?: string;
+  reference_type?: "order" | "transaction" | "dividend" | "coupon" | "manual";
+  status: "projected" | "confirmed" | "settled" | "failed";
+  notes?: string;
+}
+
+export type ThemePreference = "bloomberg" | "light" | "default";
+
+export interface CashProjectionDay {
+  date: string;
+  opening_balance: number;
+  inflows: number;
+  outflows: number;
+  net_settlements: number;
+  projected_balance: number;
+  items: CashFlowItem[];
+}

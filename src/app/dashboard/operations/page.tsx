@@ -492,7 +492,6 @@ const TABS = [
   { id: "imports", label: "Data Imports" },
 ];
 
-export const metadata = { title: "Operations" };
 
 export default function OperationsPage() {
   const [activeTab, setActiveTab] = useState("daily");
