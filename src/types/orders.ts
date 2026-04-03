@@ -101,11 +101,19 @@ export interface OmsOrder {
   settlement_date?: string;
 
   // Lifecycle timestamps
-  created_by: string;
+  created_by: string;           // PM name (display)
+  created_by_id?: string;       // PM user ID
   created_at: string;
   submitted_at?: string;
-  compliance_reviewed_at?: string;
+  compliance_checked_at?: string;  // When the compliance engine ran (auto-eval)
+  compliance_reviewed_at?: string; // When a compliance officer manually reviewed
+  compliance_decision_by?: string; // "auto-approved: <rule>" or reviewer name
+  compliance_decision_by_id?: string;
+  approved_at?: string;            // When status moved to "approved"
   sent_to_broker_at?: string;
+  routed_by?: string;              // Who assigned broker routing
+  routed_by_id?: string;
+  routed_at?: string;              // When broker routing was assigned
   first_fill_at?: string;
   filled_at?: string;
   settled_at?: string;
@@ -546,4 +554,39 @@ export interface FxOrder {
   created_at: string;
   settled_at?: string;
   notes?: string;
+}
+
+// ─── PM Trading Limits ────────────────────────────────────────────────────────
+
+/**
+ * Per-PM trading permission configuration.
+ * Checked at order creation AND at the compliance gate.
+ * Orders outside these limits are flagged for manual review.
+ */
+export interface PmTradingLimit {
+  pm_id: string;
+  pm_name: string;
+  /** Fund IDs this PM is permitted to trade. */
+  allowed_fund_ids: string[];
+  /** Exchange codes this PM can access (e.g. "NZX", "ASX", "NASDAQ"). */
+  allowed_markets: string[];
+  /** Maximum value of a single order (NZD). */
+  max_single_order_nzd: number;
+  /** Maximum total value traded in one day (NZD). */
+  max_daily_nzd: number;
+}
+
+/**
+ * Org-level authority configuration.
+ * The "ultimate authority" can approve anything, configurable per client.
+ * The "super user" has authority over all aspects (assigned by Superadmin).
+ */
+export interface OrgAuthorityConfig {
+  /** Role that holds ultimate approval authority (configurable per client). */
+  ultimate_authority_role: "portfolio_manager" | "compliance" | "master";
+  ultimate_authority_user_id?: string;
+  ultimate_authority_name?: string;
+  /** Single org-level super user with authority over all aspects (set by Superadmin). */
+  super_user_id: string;
+  super_user_name: string;
 }

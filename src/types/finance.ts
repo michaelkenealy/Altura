@@ -241,7 +241,7 @@ export interface CashFlowItem {
   amount_nzd: number;
   counterparty: string;
   reference_id?: string;
-  reference_type: string;
+  reference_type?: string;
   status: CashFlowStatus;
   notes?: string;
 }
@@ -280,34 +280,4 @@ export const HOLDING_FIELDS = {
   AS_OF_DATE:       "as_of_date",
 } as const;
 
-// =============================================================================
-// Cash Flow Item / Projection — interfaces for mock data and components
-// =============================================================================
-
-export interface CashFlowItem {
-  id: string;
-  fund_id: string;
-  type: string;
-  accrual_date: string;
-  settlement_date: string;
-  amount: number;
-  currency: string;
-  amount_nzd: number;
-  counterparty: string;
-  reference_id?: string;
-  reference_type?: "order" | "transaction" | "dividend" | "coupon" | "manual";
-  status: "projected" | "confirmed" | "settled" | "failed";
-  notes?: string;
-}
-
 export type ThemePreference = "bloomberg" | "default" | "dark" | "light" | "high-contrast";
-
-export interface CashProjectionDay {
-  date: string;
-  opening_balance: number;
-  inflows: number;
-  outflows: number;
-  net_settlements: number;
-  projected_balance: number;
-  items: CashFlowItem[];
-}
