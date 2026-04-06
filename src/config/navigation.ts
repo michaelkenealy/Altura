@@ -9,6 +9,8 @@ import {
   Briefcase,
   LineChart,
   Building2,
+  ArrowLeftRight,
+  SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
 import { BuysideRole } from "@/types/auth";
@@ -65,6 +67,11 @@ export const navigationConfig: NavGroup[] = [
         icon: ClipboardList,
         badge: "38",
       },
+      {
+        label: "FX Orders",
+        href: "/dashboard/fx-orders",
+        icon: ArrowLeftRight,
+      },
     ],
   },
   {
@@ -91,6 +98,12 @@ export const navigationConfig: NavGroup[] = [
   {
     label: "Admin",
     items: [
+      {
+        label: "Fund Management",
+        href: "/dashboard/funds/manage",
+        icon: SlidersHorizontal,
+        roles: [BuysideRole.MASTER, BuysideRole.OPERATIONS],
+      },
       {
         label: "Settings",
         href: "/dashboard/settings",

@@ -207,4 +207,20 @@
     color: var(--status-warning);
     background-color: rgba(245, 158, 11, 0.1);
   }
+
+  /* Form field input — used in modals and edit forms */
+  .field-input {
+    @apply w-full rounded-lg px-3 py-2 text-sm outline-none transition-colors;
+    background-color: rgba(255, 255, 255, 0.04);
+    color: var(--altura-text-primary);
+    border: 1px solid var(--altura-border);
+  }
+  .field-input:focus {
+    border-color: rgba(197, 165, 114, 0.4);
+    background-color: rgba(255, 255, 255, 0.06);
+  }
+  .field-input option {
+    background-color: var(--altura-navy);
+    color: var(--altura-text-primary);
+  }
 }
