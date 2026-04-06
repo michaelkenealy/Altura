@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import {
-  ChevronDown, ChevronRight, RefreshCw, Send, CheckSquare, Square, AlertTriangle, CheckCircle2,
+  ChevronDown, ChevronRight, RefreshCw, Send, CheckSquare, Square,
+  AlertTriangle, CheckCircle2, Search, Plus, X,
 } from "lucide-react";
 import { FundSelector } from "@/components/dashboard/FundSelector";
 import { DataTable, fmtCurrency, fmtNumber, PnlCell } from "@/components/data-table/DataTable";
@@ -15,9 +16,11 @@ import {
   FUND_AUM,
   checkInvestableUniverse,
   evaluateOrderCompliance,
+  getUniversesByFund,
 } from "@/lib/oms-mock-data";
+import { SECURITIES, ALL_HOLDINGS } from "@/lib/mock-data";
 import type { ColumnDef } from "@tanstack/react-table";
-import type { Holding } from "@/lib/mock-data";
+import type { Holding, Security } from "@/lib/mock-data";
 
 // ─── Trade row state ──────────────────────────────────────────────────────────
 
@@ -26,6 +29,57 @@ interface TradeRow {
   tradeShares: number;   // positive = buy, negative = sell
   targetWeight: number;  // desired % of fund
   selected: boolean;
+  isNew?: boolean;       // true for positions not currently held
+}
+
+// ─── Price / FX helpers ───────────────────────────────────────────────────────
+
+const AUD_NZD = 1.0941;
+const USD_NZD = 1.6260;
+
+function fxRateForCurrency(currency: string): number {
+  if (currency === "AUD") return AUD_NZD;
+  if (currency === "USD") return USD_NZD;
+  return 1.0;
+}
+
+function getSecurityRefPrice(secId: string): { price: number; close: number } {
+  const h = ALL_HOLDINGS.find((x) => x.security_id === secId);
+  if (h) return { price: h.last_price, close: h.last_close };
+  // Fallback prices for securities with no holdings anywhere
+  const fallbacks: Record<string, number> = {
+    "s-bhp": 44.20, "s-msft": 421.50, "s-anzb": 100.50,
+    "s-wcdb": 99.80, "s-nzdfwd": 0.048, "s-vixc": 4.80,
+    "s-audcash": 1.0, "s-usdcash": 1.0, "s-fbu": 3.20, "s-pct": 1.18,
+  };
+  const p = fallbacks[secId] ?? 1.0;
+  return { price: p, close: p };
+}
+
+function makeNewHolding(security: Security, fundId: string): Holding {
+  const { price, close } = getSecurityRefPrice(security.id);
+  const fx = fxRateForCurrency(security.currency);
+  return {
+    id: `new-${security.id}`,
+    fund_id: fundId,
+    security_id: security.id,
+    security,
+    quantity: 0,
+    avg_cost_local: price,
+    avg_cost_nzd: price * fx,
+    last_price: price,
+    last_close: close,
+    prior_close: close,
+    market_value_local: 0,
+    market_value_nzd: 0,
+    weight_pct: 0,
+    fx_rate: fx,
+    pnl_local: 0,
+    pnl_pct: 0,
+    daily_pnl_local: 0,
+    daily_pnl_pct: 0,
+    as_of_date: "2026-03-31",
+  };
 }
 
 // ─── Holdings view columns (read-only) ───────────────────────────────────────
@@ -151,7 +205,7 @@ const assetTypeColors: Record<string, string> = {
   Cash: "#22C55E",
 };
 
-// ─── Trade view ────────────────────────────────────────────────────────────────
+// ─── Editable number input ────────────────────────────────────────────────────
 
 function EditableNumber({
   value,
@@ -186,28 +240,283 @@ function EditableNumber({
   );
 }
 
+// ─── New position search ──────────────────────────────────────────────────────
+
+function NewPositionSearch({
+  fundId,
+  existingSecurityIds,
+  onAdd,
+}: {
+  fundId: string;
+  existingSecurityIds: Set<string>;
+  onAdd: (security: Security) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Close on outside click
+  useEffect(() => {
+    function handler(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  // Get approved universe for this fund
+  const whitelistIds = useMemo(() => {
+    const universes = getUniversesByFund(fundId);
+    const whitelist = universes.find((u) => u.mode === "whitelist");
+    return whitelist ? new Set(whitelist.security_ids) : null;
+  }, [fundId]);
+
+  // Filter: in universe, not already in portfolio/added
+  const available = useMemo(() => {
+    return SECURITIES.filter((s) => {
+      if (existingSecurityIds.has(s.id)) return false;
+      if (whitelistIds && !whitelistIds.has(s.id)) return false;
+      return true;
+    });
+  }, [existingSecurityIds, whitelistIds]);
+
+  const filtered = useMemo(() => {
+    if (!query.trim()) return available;
+    const q = query.toLowerCase();
+    return available.filter(
+      (s) => s.ticker.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
+    );
+  }, [available, query]);
+
+  return (
+    <div ref={ref} className="relative">
+      <div className="flex items-center gap-2 rounded-lg border px-3 py-2 transition-colors"
+        style={{
+          backgroundColor: "var(--altura-navy-surface)",
+          borderColor: open ? "var(--altura-gold-muted)" : "var(--altura-border)",
+        }}>
+        <Search className="h-3.5 w-3.5 flex-shrink-0" style={{ color: "var(--altura-text-muted)" }} />
+        <input
+          className="flex-1 bg-transparent text-xs outline-none"
+          style={{ color: "var(--altura-text-primary)" }}
+          placeholder={`Search ${available.length} approved securities to add…`}
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+          onFocus={() => setOpen(true)}
+        />
+        {query && (
+          <button onClick={() => { setQuery(""); setOpen(false); }}>
+            <X className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <div className="absolute left-0 top-full z-50 mt-1 w-full rounded-lg border shadow-xl overflow-hidden"
+          style={{ backgroundColor: "var(--altura-navy-elevated)", borderColor: "var(--altura-border)" }}>
+          {filtered.length === 0 ? (
+            <div className="px-4 py-3 text-xs" style={{ color: "var(--altura-text-muted)" }}>
+              {query ? "No matching securities in approved universe" : "All approved securities already in portfolio"}
+            </div>
+          ) : (
+            <div className="max-h-56 overflow-y-auto divide-y" style={{ borderColor: "var(--altura-border)" }}>
+              {filtered.slice(0, 12).map((s) => {
+                const { price } = getSecurityRefPrice(s.id);
+                const fx = fxRateForCurrency(s.currency);
+                return (
+                  <button key={s.id}
+                    className="w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors text-xs"
+                    style={{ color: "var(--altura-text-secondary)" }}
+                    onMouseEnter={(e) => ((e.currentTarget as HTMLButtonElement).style.backgroundColor = "rgba(197,165,114,0.06)")}
+                    onMouseLeave={(e) => ((e.currentTarget as HTMLButtonElement).style.backgroundColor = "transparent")}
+                    onClick={() => {
+                      onAdd(s);
+                      setQuery("");
+                      setOpen(false);
+                    }}>
+                    <span className="font-mono font-medium rounded px-1.5 py-0.5"
+                      style={{ backgroundColor: "rgba(197,165,114,0.1)", color: "var(--altura-gold)" }}>
+                      {s.ticker}
+                    </span>
+                    <span className="flex-1 truncate" style={{ color: "var(--altura-text-primary)" }}>{s.name}</span>
+                    <span style={{ color: "var(--altura-text-muted)" }}>{s.exchange}</span>
+                    <span className="tabular-nums ml-2" style={{ color: "var(--altura-text-secondary)" }}>
+                      {s.currency !== "NZD" ? `${s.currency} ` : "$"}{fmtNumber(price)}
+                    </span>
+                    <div className="flex items-center gap-1 rounded px-2 py-0.5 ml-1"
+                      style={{ backgroundColor: "rgba(34,197,94,0.08)", color: "var(--status-positive)" }}>
+                      <Plus className="h-3 w-3" />
+                      <span>Add</span>
+                    </div>
+                  </button>
+                );
+              })}
+              {filtered.length > 12 && (
+                <div className="px-4 py-2 text-xs text-center" style={{ color: "var(--altura-text-muted)" }}>
+                  {filtered.length - 12} more — type to narrow
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Trade view ────────────────────────────────────────────────────────────────
+
 function TradeView({
   rows,
+  newRows,
   fundAum,
   fundId,
   onRowChange,
+  onNewRowChange,
+  onRemoveNew,
   onSelectAll,
   allSelected,
   onRebalance,
   onPushTrades,
+  onAddNewPosition,
+  existingSecurityIds,
 }: {
   rows: TradeRow[];
+  newRows: TradeRow[];
   fundAum: number;
   fundId: string;
   onRowChange: (secId: string, patch: Partial<Omit<TradeRow, "holding">>) => void;
+  onNewRowChange: (secId: string, patch: Partial<Omit<TradeRow, "holding">>) => void;
+  onRemoveNew: (secId: string) => void;
   onSelectAll: (v: boolean) => void;
   allSelected: boolean;
   onRebalance: () => void;
   onPushTrades: () => void;
+  onAddNewPosition: (security: Security) => void;
+  existingSecurityIds: Set<string>;
 }) {
-  const selected = rows.filter((r) => r.selected && r.tradeShares !== 0);
+  const allRows = [...rows, ...newRows];
+  const selected = allRows.filter((r) => r.selected && r.tradeShares !== 0);
   const buyVal = selected.filter((r) => r.tradeShares > 0).reduce((s, r) => s + Math.abs(r.tradeShares) * r.holding.last_price * r.holding.fx_rate, 0);
   const sellVal = selected.filter((r) => r.tradeShares < 0).reduce((s, r) => s + Math.abs(r.tradeShares) * r.holding.last_price * r.holding.fx_rate, 0);
+
+  function renderRow(row: TradeRow, i: number, totalLen: number, isNew: boolean) {
+    const h = row.holding;
+    const tradeValueNZD = Math.abs(row.tradeShares) * h.last_price * h.fx_rate;
+    const tradePctFUM = fundAum > 0 ? (tradeValueNZD / fundAum) * 100 * Math.sign(row.tradeShares) : 0;
+    const targetDiff = row.targetWeight - h.weight_pct;
+    const change = isNew ? onNewRowChange : onRowChange;
+
+    return (
+      <tr key={h.id}
+        style={{
+          borderBottom: i < totalLen - 1 ? `1px solid var(--altura-border)` : undefined,
+          backgroundColor: isNew
+            ? "rgba(34,197,94,0.03)"
+            : row.selected ? "rgba(197,165,114,0.03)" : undefined,
+        }}>
+        <td className="px-3 py-2">
+          <button onClick={() => change(h.security_id, { selected: !row.selected })}>
+            {row.selected
+              ? <CheckSquare className="h-3.5 w-3.5" style={{ color: "var(--altura-gold)" }} />
+              : <Square className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />}
+          </button>
+        </td>
+        <td className="px-3 py-2">
+          <div className="flex items-center gap-2">
+            <div>
+              <div className="text-xs font-medium" style={{ color: "var(--altura-text-primary)" }}>{h.security.name}</div>
+              <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{h.security.exchange}</div>
+            </div>
+            {isNew && (
+              <span className="rounded-full px-1.5 py-0.5 text-xs font-medium"
+                style={{ backgroundColor: "rgba(34,197,94,0.12)", color: "var(--status-positive)" }}>
+                NEW
+              </span>
+            )}
+          </div>
+        </td>
+        <td className="px-3 py-2">
+          <span className="font-mono text-xs rounded px-1.5 py-0.5"
+            style={{ backgroundColor: "rgba(197,165,114,0.1)", color: "var(--altura-gold)" }}>
+            {h.security.ticker}
+          </span>
+        </td>
+        <td className="px-3 py-2 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
+          {h.security.currency !== "NZD" ? `${h.security.currency} ` : "$"}{fmtNumber(h.last_price)}
+        </td>
+        <td className="px-3 py-2 text-xs tabular-nums" style={{ color: "var(--altura-text-muted)" }}>
+          {isNew ? <span style={{ color: "var(--altura-text-muted)" }}>—</span> : h.quantity.toLocaleString()}
+        </td>
+        <td className="px-3 py-2 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
+          {isNew ? "0.00%" : `${h.weight_pct.toFixed(2)}%`}
+        </td>
+        <td className="px-3 py-2 w-28">
+          {!isNew && (
+            <EditableNumber
+              value={row.targetWeight}
+              onChange={(v) => {
+                const suggested = Math.round(((v - h.weight_pct) / 100 * fundAum) / h.last_price / h.fx_rate);
+                change(h.security_id, { targetWeight: v, tradeShares: suggested, selected: suggested !== 0 });
+              }}
+              step={0.1}
+              decimals={2}
+              style={{ color: targetDiff > 0.5 ? "var(--status-positive)" : targetDiff < -0.5 ? "var(--status-negative)" : undefined }}
+            />
+          )}
+          {isNew && (
+            <EditableNumber
+              value={row.targetWeight}
+              onChange={(v) => {
+                const suggested = Math.round((v / 100 * fundAum) / h.last_price / h.fx_rate);
+                change(h.security_id, { targetWeight: v, tradeShares: suggested, selected: suggested > 0 });
+              }}
+              step={0.1}
+              decimals={2}
+              style={{ color: row.targetWeight > 0 ? "var(--status-positive)" : undefined }}
+            />
+          )}
+        </td>
+        <td className="px-3 py-2 w-28">
+          <EditableNumber
+            value={row.tradeShares}
+            onChange={(v) => {
+              if (isNew) {
+                change(h.security_id, { tradeShares: Math.max(0, v), selected: v > 0 });
+              } else {
+                change(h.security_id, { tradeShares: v, selected: v !== 0 });
+              }
+            }}
+            step={1}
+            decimals={0}
+          />
+        </td>
+        <td className="px-3 py-2 w-24 text-xs tabular-nums text-right"
+          style={{ color: tradePctFUM > 0 ? "var(--status-positive)" : tradePctFUM < 0 ? "var(--status-negative)" : "var(--altura-text-muted)" }}>
+          {tradePctFUM !== 0 ? `${tradePctFUM > 0 ? "+" : ""}${tradePctFUM.toFixed(2)}%` : "—"}
+        </td>
+        <td className="px-3 py-2 text-xs tabular-nums font-medium text-right"
+          style={{ color: row.tradeShares > 0 ? "var(--status-positive)" : row.tradeShares < 0 ? "var(--status-negative)" : "var(--altura-text-muted)" }}>
+          {row.tradeShares !== 0
+            ? `${row.tradeShares > 0 ? "+" : "-"}${fmtCurrency(tradeValueNZD, true)}`
+            : "—"}
+        </td>
+        {isNew && (
+          <td className="px-2 py-2">
+            <button onClick={() => onRemoveNew(h.security_id)}
+              className="rounded p-1 transition-colors"
+              style={{ color: "var(--altura-text-muted)" }}
+              onMouseEnter={(e) => ((e.currentTarget as HTMLButtonElement).style.color = "var(--status-negative)")}
+              onMouseLeave={(e) => ((e.currentTarget as HTMLButtonElement).style.color = "var(--altura-text-muted)")}
+              title="Remove">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </td>
+        )}
+        {!isNew && <td className="px-2 py-2 w-8" />}
+      </tr>
+    );
+  }
 
   return (
     <div className="space-y-3">
@@ -222,7 +531,7 @@ function TradeView({
               <span>{selected.length} line{selected.length !== 1 ? "s" : ""} selected</span>
             </>
           )}
-          {selected.length === 0 && <span>Set trade quantities or use Rebalance</span>}
+          {selected.length === 0 && <span>Set trade quantities, use Rebalance, or add a new position below</span>}
         </div>
         <div className="flex items-center gap-2">
           <button onClick={onRebalance}
@@ -258,91 +567,44 @@ function TradeView({
                       : <Square className="h-4 w-4" style={{ color: "var(--altura-text-muted)" }} />}
                   </button>
                 </th>
-                {["Security", "Ticker", "Last Price", "Quantity", "Cur. Weight %", "Target Weight %", "Trade Shares", "Trade % FUM", "Trade Value (NZD)"].map((h) => (
-                  <th key={h} className="px-3 py-3 text-left text-xs font-medium uppercase tracking-wider"
+                {["Security", "Ticker", "Last Price", "Quantity", "Cur. Weight %", "Target Weight %", "Trade Shares", "Trade % FUM", "Trade Value (NZD)", ""].map((h, i) => (
+                  <th key={i} className="px-3 py-3 text-left text-xs font-medium uppercase tracking-wider"
                     style={{ color: "var(--altura-text-muted)" }}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, i) => {
-                const h = row.holding;
-                const tradeValueNZD = Math.abs(row.tradeShares) * h.last_price * h.fx_rate;
-                const tradePctFUM = fundAum > 0 ? (tradeValueNZD / fundAum) * 100 * Math.sign(row.tradeShares) : 0;
-                const targetDiff = row.targetWeight - h.weight_pct;
+              {/* Existing holdings */}
+              {rows.map((row, i) => renderRow(row, i, rows.length, false))}
 
-                return (
-                  <tr key={h.id}
-                    style={{
-                      borderBottom: i < rows.length - 1 ? `1px solid var(--altura-border)` : undefined,
-                      backgroundColor: row.selected ? "rgba(197,165,114,0.03)" : undefined,
-                    }}>
-                    <td className="px-3 py-2">
-                      <button onClick={() => onRowChange(h.security_id, { selected: !row.selected })}>
-                        {row.selected
-                          ? <CheckSquare className="h-3.5 w-3.5" style={{ color: "var(--altura-gold)" }} />
-                          : <Square className="h-3.5 w-3.5" style={{ color: "var(--altura-text-muted)" }} />}
-                      </button>
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="text-xs font-medium" style={{ color: "var(--altura-text-primary)" }}>{h.security.name}</div>
-                      <div className="text-xs" style={{ color: "var(--altura-text-muted)" }}>{h.security.exchange}</div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="font-mono text-xs rounded px-1.5 py-0.5"
-                        style={{ backgroundColor: "rgba(197,165,114,0.1)", color: "var(--altura-gold)" }}>
-                        {h.security.ticker}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
-                      {h.security.currency !== "NZD" ? `${h.security.currency} ` : "$"}{fmtNumber(h.last_price)}
-                    </td>
-                    <td className="px-3 py-2 text-xs tabular-nums" style={{ color: "var(--altura-text-muted)" }}>
-                      {h.quantity.toLocaleString()}
-                    </td>
-                    <td className="px-3 py-2 text-xs tabular-nums" style={{ color: "var(--altura-text-secondary)" }}>
-                      {h.weight_pct.toFixed(2)}%
-                    </td>
-                    <td className="px-3 py-2 w-28">
-                      <EditableNumber
-                        value={row.targetWeight}
-                        onChange={(v) => {
-                          const suggested = Math.round(((v - h.weight_pct) / 100 * fundAum) / h.last_price / h.fx_rate);
-                          onRowChange(h.security_id, {
-                            targetWeight: v,
-                            tradeShares: suggested,
-                            selected: suggested !== 0,
-                          });
-                        }}
-                        step={0.1}
-                        decimals={2}
-                        style={{ color: targetDiff > 0.5 ? "var(--status-positive)" : targetDiff < -0.5 ? "var(--status-negative)" : undefined }}
-                      />
-                    </td>
-                    <td className="px-3 py-2 w-28">
-                      <EditableNumber
-                        value={row.tradeShares}
-                        onChange={(v) => onRowChange(h.security_id, { tradeShares: v, selected: v !== 0 })}
-                        step={1}
-                        decimals={0}
-                      />
-                    </td>
-                    <td className="px-3 py-2 w-24 text-xs tabular-nums text-right"
-                      style={{ color: tradePctFUM > 0 ? "var(--status-positive)" : tradePctFUM < 0 ? "var(--status-negative)" : "var(--altura-text-muted)" }}>
-                      {tradePctFUM !== 0 ? `${tradePctFUM > 0 ? "+" : ""}${tradePctFUM.toFixed(2)}%` : "—"}
-                    </td>
-                    <td className="px-3 py-2 text-xs tabular-nums font-medium text-right"
-                      style={{ color: row.tradeShares > 0 ? "var(--status-positive)" : row.tradeShares < 0 ? "var(--status-negative)" : "var(--altura-text-muted)" }}>
-                      {row.tradeShares !== 0
-                        ? `${row.tradeShares > 0 ? "+" : "-"}${fmtCurrency(tradeValueNZD, true)}`
-                        : "—"}
+              {/* New positions section */}
+              {newRows.length > 0 && (
+                <>
+                  <tr>
+                    <td colSpan={11} className="px-3 py-2 text-xs font-medium uppercase tracking-wider"
+                      style={{ backgroundColor: "rgba(34,197,94,0.04)", color: "var(--status-positive)", borderTop: `1px solid rgba(34,197,94,0.2)`, borderBottom: `1px solid rgba(34,197,94,0.2)` }}>
+                      New Positions
                     </td>
                   </tr>
-                );
-              })}
+                  {newRows.map((row, i) => renderRow(row, i, newRows.length, true))}
+                </>
+              )}
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Add new position search */}
+      <div className="rounded-lg border p-4 space-y-2"
+        style={{ borderColor: "var(--altura-border)", backgroundColor: "rgba(34,197,94,0.02)" }}>
+        <p className="text-xs font-medium" style={{ color: "var(--altura-text-secondary)" }}>
+          Add New Position — search from approved universe
+        </p>
+        <NewPositionSearch
+          fundId={fundId}
+          existingSecurityIds={existingSecurityIds}
+          onAdd={onAddNewPosition}
+        />
       </div>
     </div>
   );
@@ -529,8 +791,14 @@ export default function PortfolioPage() {
   // Flatten all holdings from groups
   const allHoldings = useMemo(() => groups.flatMap((g) => g.holdings), [groups]);
 
-  // Trade rows state — keyed by security_id
+  // Trade rows state for existing holdings
   const [tradeRows, setTradeRows] = useState<Record<string, TradeRow>>({});
+
+  // New position security IDs added by PM
+  const [newPositionSecIds, setNewPositionSecIds] = useState<string[]>([]);
+
+  // Trade rows for new positions
+  const [newTradeRows, setNewTradeRows] = useState<Record<string, TradeRow>>({});
 
   const rows: TradeRow[] = useMemo(() =>
     allHoldings.map((h) => tradeRows[h.security_id] ?? {
@@ -541,21 +809,69 @@ export default function PortfolioPage() {
     }),
   [allHoldings, tradeRows]);
 
-  const allSelected = rows.length > 0 && rows.every((r) => r.selected);
+  const newRows: TradeRow[] = useMemo(() =>
+    newPositionSecIds.map((secId) => {
+      const sec = SECURITIES.find((s) => s.id === secId)!;
+      const holding = makeNewHolding(sec, effectiveFundId);
+      return newTradeRows[secId] ?? {
+        holding,
+        tradeShares: 0,
+        targetWeight: 0,
+        selected: false,
+        isNew: true,
+      };
+    }),
+  [newPositionSecIds, newTradeRows, effectiveFundId]);
+
+  // Set of all security IDs already in table (existing + new) to prevent duplicates in search
+  const occupiedSecurityIds = useMemo(() => {
+    const ids = new Set(allHoldings.map((h) => h.security_id));
+    newPositionSecIds.forEach((id) => ids.add(id));
+    return ids;
+  }, [allHoldings, newPositionSecIds]);
+
+  const allSelected = useMemo(() => {
+    const all = [...rows, ...newRows];
+    return all.length > 0 && all.every((r) => r.selected);
+  }, [rows, newRows]);
 
   const handleRowChange = useCallback((secId: string, patch: Partial<Omit<TradeRow, "holding">>) => {
     setTradeRows((prev) => {
       const holding = allHoldings.find((h) => h.security_id === secId);
       if (!holding) return prev;
       const current = prev[secId] ?? {
-        holding,
-        tradeShares: 0,
-        targetWeight: parseFloat(holding.weight_pct.toFixed(2)),
-        selected: false,
+        holding, tradeShares: 0,
+        targetWeight: parseFloat(holding.weight_pct.toFixed(2)), selected: false,
       };
       return { ...prev, [secId]: { ...current, ...patch } };
     });
   }, [allHoldings]);
+
+  const handleNewRowChange = useCallback((secId: string, patch: Partial<Omit<TradeRow, "holding">>) => {
+    setNewTradeRows((prev) => {
+      const sec = SECURITIES.find((s) => s.id === secId);
+      if (!sec) return prev;
+      const holding = makeNewHolding(sec, effectiveFundId);
+      const current = prev[secId] ?? { holding, tradeShares: 0, targetWeight: 0, selected: false, isNew: true };
+      return { ...prev, [secId]: { ...current, ...patch } };
+    });
+  }, [effectiveFundId]);
+
+  const handleRemoveNew = useCallback((secId: string) => {
+    setNewPositionSecIds((prev) => prev.filter((id) => id !== secId));
+    setNewTradeRows((prev) => {
+      const next = { ...prev };
+      delete next[secId];
+      return next;
+    });
+  }, []);
+
+  const handleAddNewPosition = useCallback((security: Security) => {
+    setNewPositionSecIds((prev) => {
+      if (prev.includes(security.id)) return prev;
+      return [...prev, security.id];
+    });
+  }, []);
 
   const handleSelectAll = useCallback((v: boolean) => {
     setTradeRows((prev) => {
@@ -569,10 +885,20 @@ export default function PortfolioPage() {
       });
       return next;
     });
-  }, [allHoldings]);
+    setNewTradeRows((prev) => {
+      const next = { ...prev };
+      newPositionSecIds.forEach((secId) => {
+        const sec = SECURITIES.find((s) => s.id === secId);
+        if (!sec) return;
+        const holding = makeNewHolding(sec, effectiveFundId);
+        const current = next[secId] ?? { holding, tradeShares: 0, targetWeight: 0, selected: false, isNew: true };
+        next[secId] = { ...current, selected: v };
+      });
+      return next;
+    });
+  }, [allHoldings, newPositionSecIds, effectiveFundId]);
 
   const handleRebalance = useCallback(() => {
-    // For each holding: suggested trade = (target - current) / 100 * AUM / price
     setTradeRows((prev) => {
       const next = { ...prev };
       allHoldings.forEach((h) => {
@@ -581,33 +907,32 @@ export default function PortfolioPage() {
           targetWeight: parseFloat(h.weight_pct.toFixed(2)), selected: false,
         };
         const targetW = current.targetWeight;
-        const diff = targetW - h.weight_pct; // % points
+        const diff = targetW - h.weight_pct;
         if (Math.abs(diff) < 0.1) {
           next[h.security_id] = { ...current, tradeShares: 0, selected: false };
           return;
         }
         const tradeValueNZD = (diff / 100) * fundAum;
         const shares = Math.round(tradeValueNZD / h.last_price / h.fx_rate);
-        next[h.security_id] = {
-          ...current,
-          tradeShares: shares,
-          selected: shares !== 0,
-        };
+        next[h.security_id] = { ...current, tradeShares: shares, selected: shares !== 0 };
       });
       return next;
     });
   }, [allHoldings, fundAum]);
 
-  // Build push trade items with compliance checks
+  // Build push trade items with compliance checks for both existing and new positions
   const pushItems: PushTradeItem[] = useMemo(() => {
-    return rows
+    const allRows = [
+      ...rows.map((r) => ({ ...r, isNew: false })),
+      ...newRows.map((r) => ({ ...r, isNew: true })),
+    ];
+    return allRows
       .filter((r) => r.selected && r.tradeShares !== 0)
       .map((r) => {
         const h = r.holding;
         const side: "buy" | "sell" = r.tradeShares > 0 ? "buy" : "sell";
         const valueNZD = Math.abs(r.tradeShares) * h.last_price * h.fx_rate;
 
-        // Universe check
         const uResult = checkInvestableUniverse(
           { security_id: h.security_id, fund_id: effectiveFundId },
           INVESTABLE_UNIVERSES
@@ -623,13 +948,16 @@ export default function PortfolioPage() {
           };
         }
 
-        // Compliance rules
+        const postTradeWeight = r.isNew
+          ? (valueNZD / fundAum) * 100
+          : h.weight_pct + (r.tradeShares > 0 ? (valueNZD / fundAum) * 100 : -(valueNZD / fundAum) * 100);
+
         const cr = evaluateOrderCompliance(
           h.id,
           {
             order_value_nzd: valueNZD,
             fund_aum_nzd: fundAum,
-            position_weight_post_trade: h.weight_pct + (r.tradeShares > 0 ? (valueNZD / fundAum) * 100 : -(valueNZD / fundAum) * 100),
+            position_weight_post_trade: postTradeWeight,
             asset_class: "equity",
             order_side: side,
             security_currency: h.security.currency,
@@ -649,19 +977,19 @@ export default function PortfolioPage() {
           complianceRules: cr.rules_triggered.map((t) => `${t.rule_name}`),
         };
       });
-  }, [rows, effectiveFundId, fundAum]);
+  }, [rows, newRows, effectiveFundId, fundAum]);
 
   const handleConfirmTrades = () => {
     setShowPushModal(false);
     setSubmitted(true);
-    // Reset trade rows after a delay
     setTimeout(() => {
       setTradeRows({});
+      setNewTradeRows({});
+      setNewPositionSecIds([]);
       setSubmitted(false);
     }, 3000);
   };
 
-  // Compute daily P&L from intraday (last_price vs last_close)
   const dailyPnlNZD = useMemo(
     () => groups.reduce((sum, g) => sum + g.holdings.reduce((s, h) => s + h.daily_pnl_local * h.fx_rate, 0), 0),
     [groups],
@@ -828,13 +1156,18 @@ export default function PortfolioPage() {
       ) : (
         <TradeView
           rows={rows}
+          newRows={newRows}
           fundAum={fundAum}
           fundId={effectiveFundId}
           onRowChange={handleRowChange}
+          onNewRowChange={handleNewRowChange}
+          onRemoveNew={handleRemoveNew}
           onSelectAll={handleSelectAll}
           allSelected={allSelected}
           onRebalance={handleRebalance}
           onPushTrades={() => setShowPushModal(true)}
+          onAddNewPosition={handleAddNewPosition}
+          existingSecurityIds={occupiedSecurityIds}
         />
       )}
 
