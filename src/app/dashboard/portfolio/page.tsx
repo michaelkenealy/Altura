@@ -556,7 +556,7 @@ function TradeView({
 
       {/* Trade table */}
       <div className="altura-card overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto overflow-y-auto" style={{ maxHeight: "55vh" }}>
           <table className="w-full text-sm">
             <thead>
               <tr style={{ borderBottom: `1px solid var(--altura-border)` }}>
@@ -596,10 +596,13 @@ function TradeView({
 
       {/* Add new position search */}
       <div className="rounded-lg border p-4 space-y-2"
-        style={{ borderColor: "var(--altura-border)", backgroundColor: "rgba(34,197,94,0.02)" }}>
-        <p className="text-xs font-medium" style={{ color: "var(--altura-text-secondary)" }}>
-          Add New Position — search from approved universe
-        </p>
+        style={{ borderColor: "var(--altura-gold-muted)", backgroundColor: "rgba(197,165,114,0.04)" }}>
+        <div className="flex items-center gap-2">
+          <Plus className="h-3.5 w-3.5 flex-shrink-0" style={{ color: "var(--altura-gold)" }} />
+          <p className="text-xs font-semibold" style={{ color: "var(--altura-gold)" }}>
+            Add New Position — search approved universe
+          </p>
+        </div>
         <NewPositionSearch
           fundId={fundId}
           existingSecurityIds={existingSecurityIds}
