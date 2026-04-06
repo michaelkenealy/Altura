@@ -647,6 +647,7 @@ function BrokerRelationshipsPanel({ fund, onUpdate }: { fund: ManagedFund; onUpd
             <thead>
               <tr style={{ backgroundColor: "rgba(255,255,255,0.02)", borderBottom: "1px solid var(--altura-border)" }}>
                 <th className="text-left px-4 py-2.5 text-xs font-semibold uppercase tracking-widest" style={{ color: "var(--altura-text-muted)" }}>Broker</th>
+                <th className="text-left px-4 py-2.5 text-xs font-semibold uppercase tracking-widest" style={{ color: "var(--altura-text-muted)" }}>Markets Served</th>
                 <th className="text-left px-4 py-2.5 text-xs font-semibold uppercase tracking-widest" style={{ color: "var(--altura-text-muted)" }}>Default For</th>
                 <th className="text-center px-4 py-2.5 text-xs font-semibold uppercase tracking-widest" style={{ color: "var(--altura-text-muted)" }}>Active</th>
                 <th className="w-10" />
@@ -660,6 +661,16 @@ function BrokerRelationshipsPanel({ fund, onUpdate }: { fund: ManagedFund; onUpd
                     <td className="px-4 py-3">
                       <div className="font-medium" style={{ color: "var(--altura-text-primary)" }}>{b.broker_name}</div>
                       {cfg && <div className="text-xs mt-0.5" style={{ color: "var(--altura-text-muted)" }}>{cfg.connectivity}</div>}
+                    </td>
+                    <td className="px-4 py-3">
+                      {cfg && (
+                        <div className="flex flex-wrap gap-1">
+                          {cfg.markets_served.map((m) => (
+                            <span key={m} className="font-mono rounded px-1.5 py-0.5 text-xs"
+                              style={{ backgroundColor: "rgba(59,130,246,0.1)", color: "var(--status-info)", border: "1px solid rgba(59,130,246,0.15)" }}>{m}</span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
@@ -699,7 +710,7 @@ function BrokerRelationshipsPanel({ fund, onUpdate }: { fund: ManagedFund; onUpd
           }}
         >
           <option value="" disabled>Add broker...</option>
-          {available.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          {available.map((b) => <option key={b.id} value={b.id}>{b.name} — {b.markets_served.join(", ")}</option>)}
         </select>
       )}
     </div>

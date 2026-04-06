@@ -37,6 +37,7 @@ export interface BrokerConfig {
   name: string;
   code: string;
   exchanges: string[];
+  markets_served: string[];
   connectivity: string;
   status: "active" | "inactive" | "testing";
   contact_name: string;
@@ -50,6 +51,7 @@ export const BROKERS: BrokerConfig[] = [
     name: "Forsyth Barr",
     code: "FB",
     exchanges: ["NZX"],
+    markets_served: ["NZX"],
     connectivity: "FIX 4.4",
     status: "active",
     contact_name: "Mark Williams",
@@ -61,6 +63,7 @@ export const BROKERS: BrokerConfig[] = [
     name: "Jarden Securities",
     code: "JAR",
     exchanges: ["NZX", "ASX"],
+    markets_served: ["NZX", "ASX"],
     connectivity: "FIX 4.4",
     status: "active",
     contact_name: "Sophie Turner",
@@ -71,6 +74,7 @@ export const BROKERS: BrokerConfig[] = [
     name: "Craigs Investment Partners",
     code: "CIP",
     exchanges: ["NZX"],
+    markets_served: ["NZX"],
     connectivity: "Manual",
     status: "active",
     contact_name: "David Park",
@@ -81,6 +85,7 @@ export const BROKERS: BrokerConfig[] = [
     name: "ANZ Markets",
     code: "ANZ",
     exchanges: ["NZX", "ASX", "Fixed Income"],
+    markets_served: ["NZX", "ASX", "SGX", "Fixed Income"],
     connectivity: "Bloomberg EMSX",
     status: "active",
     contact_name: "Lisa Chen",
@@ -92,6 +97,7 @@ export const BROKERS: BrokerConfig[] = [
     name: "Macquarie Securities",
     code: "MQG",
     exchanges: ["ASX", "NZX"],
+    markets_served: ["ASX", "NZX", "SGX", "HKEX"],
     connectivity: "FIX 4.4",
     status: "active",
     contact_name: "Sam Reid",
@@ -103,6 +109,7 @@ export const BROKERS: BrokerConfig[] = [
     name: "Interactive Brokers",
     code: "IB",
     exchanges: ["NASDAQ", "NYSE", "ASX", "LSE"],
+    markets_served: ["NASDAQ", "NYSE", "ASX", "LSE", "TSE", "HKEX", "SGX"],
     connectivity: "FIX 4.4 / API",
     status: "active",
     contact_name: "IB Client Services",
@@ -114,6 +121,7 @@ export const BROKERS: BrokerConfig[] = [
     name: "Goldman Sachs",
     code: "GS",
     exchanges: ["NYSE", "NASDAQ", "LSE"],
+    markets_served: ["NYSE", "NASDAQ", "LSE", "TSE", "HKEX"],
     connectivity: "Bloomberg EMSX",
     status: "active",
     contact_name: "Tom Fischer",
@@ -124,6 +132,7 @@ export const BROKERS: BrokerConfig[] = [
     name: "Westpac Institutional",
     code: "WBC",
     exchanges: ["NZX", "ASX", "Fixed Income"],
+    markets_served: ["NZX", "ASX", "Fixed Income"],
     connectivity: "Manual / Phone",
     status: "testing",
     contact_name: "Anna White",

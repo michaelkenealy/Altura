@@ -193,6 +193,31 @@ function OmsSettingsTab() {
 
 // ─── Tab 3: Brokers ───────────────────────────────────────────────────────────
 
+const ALL_MARKETS = ["NZX", "ASX", "NYSE", "NASDAQ", "LSE", "TSE", "HKEX", "SGX", "Fixed Income"];
+
+function MarketsSelect({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const toggle = (m: string) =>
+    onChange(value.includes(m) ? value.filter((x) => x !== m) : [...value, m]);
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {ALL_MARKETS.map((m) => {
+        const active = value.includes(m);
+        return (
+          <button key={m} type="button" onClick={() => toggle(m)}
+            className="rounded-full px-2.5 py-0.5 text-xs font-mono font-medium transition-colors"
+            style={{
+              backgroundColor: active ? "rgba(59,130,246,0.18)" : "rgba(255,255,255,0.05)",
+              color: active ? "var(--status-info)" : "var(--altura-text-muted)",
+              border: `1px solid ${active ? "rgba(59,130,246,0.35)" : "var(--altura-border)"}`,
+            }}>
+            {m}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function BrokersTab() {
   const [brokers, setBrokers] = useState<BrokerConfig[]>(BROKERS);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -274,7 +299,7 @@ function BrokersTab() {
                         <span className="rounded-full px-2 py-0.5" style={{ backgroundColor: connStyle.bg, color: connStyle.color }}>
                           {b.connectivity}
                         </span>
-                        <span>{b.exchanges.join(", ")}</span>
+                        <span>{b.markets_served.join(", ")}</span>
                       </div>
                     </div>
                   </div>
@@ -309,64 +334,84 @@ function BrokersTab() {
                   <div className="px-5 pb-4 pt-0"
                     style={{ backgroundColor: "var(--altura-navy-elevated)" }}>
                     {isEditing ? (
-                      <div className="grid grid-cols-2 gap-4 text-xs">
-                        <div>
-                          <label className="block mb-1 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Connectivity</label>
-                          <select value={editBuf.connectivity ?? b.connectivity}
-                            onChange={(e) => setEditBuf((prev) => ({ ...prev, connectivity: e.target.value }))}
-                            className="w-full rounded border px-2.5 py-1.5"
-                            style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }}>
-                            {["FIX 4.4", "FIX 4.4 / API", "Bloomberg EMSX", "Manual", "Manual / Phone"].map((c) => <option key={c}>{c}</option>)}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block mb-1 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Status</label>
-                          <select value={editBuf.status ?? b.status}
-                            onChange={(e) => setEditBuf((prev) => ({ ...prev, status: e.target.value as BrokerConfig["status"] }))}
-                            className="w-full rounded border px-2.5 py-1.5"
-                            style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }}>
-                            {["active", "testing", "inactive"].map((s) => <option key={s}>{s}</option>)}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block mb-1 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Contact Name</label>
-                          <input value={editBuf.contact_name ?? b.contact_name}
-                            onChange={(e) => setEditBuf((prev) => ({ ...prev, contact_name: e.target.value }))}
-                            className="w-full rounded border px-2.5 py-1.5"
-                            style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }} />
-                        </div>
-                        <div>
-                          <label className="block mb-1 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Contact Email</label>
-                          <input value={editBuf.contact_email ?? b.contact_email}
-                            onChange={(e) => setEditBuf((prev) => ({ ...prev, contact_email: e.target.value }))}
-                            className="w-full rounded border px-2.5 py-1.5"
-                            style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }} />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-3 gap-4 text-xs">
-                        <div>
-                          <div className="font-medium mb-0.5" style={{ color: "var(--altura-text-secondary)" }}>Contact</div>
-                          <div style={{ color: "var(--altura-text-primary)" }}>{b.contact_name}</div>
-                          <div style={{ color: "var(--altura-text-muted)" }}>{b.contact_email}</div>
-                        </div>
-                        <div>
-                          <div className="font-medium mb-0.5" style={{ color: "var(--altura-text-secondary)" }}>Exchanges</div>
-                          <div className="flex flex-wrap gap-1">
-                            {b.exchanges.map((ex) => (
-                              <span key={ex} className="font-mono rounded px-1.5 py-0.5"
-                                style={{ backgroundColor: "rgba(59,130,246,0.1)", color: "var(--status-info)" }}>{ex}</span>
-                            ))}
+                      <div className="space-y-3 text-xs">
+                        <div className="grid grid-cols-2 gap-4">
+                          <div>
+                            <label className="block mb-1 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Connectivity</label>
+                            <select value={editBuf.connectivity ?? b.connectivity}
+                              onChange={(e) => setEditBuf((prev) => ({ ...prev, connectivity: e.target.value }))}
+                              className="w-full rounded border px-2.5 py-1.5"
+                              style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }}>
+                              {["FIX 4.4", "FIX 4.4 / API", "Bloomberg EMSX", "Manual", "Manual / Phone"].map((c) => <option key={c}>{c}</option>)}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block mb-1 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Status</label>
+                            <select value={editBuf.status ?? b.status}
+                              onChange={(e) => setEditBuf((prev) => ({ ...prev, status: e.target.value as BrokerConfig["status"] }))}
+                              className="w-full rounded border px-2.5 py-1.5"
+                              style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }}>
+                              {["active", "testing", "inactive"].map((s) => <option key={s}>{s}</option>)}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block mb-1 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Contact Name</label>
+                            <input value={editBuf.contact_name ?? b.contact_name}
+                              onChange={(e) => setEditBuf((prev) => ({ ...prev, contact_name: e.target.value }))}
+                              className="w-full rounded border px-2.5 py-1.5"
+                              style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }} />
+                          </div>
+                          <div>
+                            <label className="block mb-1 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Contact Email</label>
+                            <input value={editBuf.contact_email ?? b.contact_email}
+                              onChange={(e) => setEditBuf((prev) => ({ ...prev, contact_email: e.target.value }))}
+                              className="w-full rounded border px-2.5 py-1.5"
+                              style={{ backgroundColor: "var(--altura-navy-surface)", borderColor: "var(--altura-border)", color: "var(--altura-text-primary)" }} />
                           </div>
                         </div>
                         <div>
-                          <div className="font-medium mb-0.5" style={{ color: "var(--altura-text-secondary)" }}>Status</div>
-                          <span className="capitalize" style={{ color: statusStyle.color }}>{b.status}</span>
-                          {b.default_for_exchanges && (
-                            <div className="mt-1" style={{ color: "var(--altura-text-muted)" }}>
-                              Default for: {b.default_for_exchanges.join(", ")}
+                          <label className="block mb-1.5 font-medium" style={{ color: "var(--altura-text-secondary)" }}>Markets Served</label>
+                          <MarketsSelect
+                            value={editBuf.markets_served ?? b.markets_served}
+                            onChange={(v) => setEditBuf((prev) => ({ ...prev, markets_served: v }))}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3 text-xs">
+                        <div className="grid grid-cols-3 gap-4">
+                          <div>
+                            <div className="font-medium mb-0.5" style={{ color: "var(--altura-text-secondary)" }}>Contact</div>
+                            <div style={{ color: "var(--altura-text-primary)" }}>{b.contact_name}</div>
+                            <div style={{ color: "var(--altura-text-muted)" }}>{b.contact_email}</div>
+                          </div>
+                          <div>
+                            <div className="font-medium mb-0.5" style={{ color: "var(--altura-text-secondary)" }}>Routing Exchanges</div>
+                            <div className="flex flex-wrap gap-1">
+                              {b.exchanges.map((ex) => (
+                                <span key={ex} className="font-mono rounded px-1.5 py-0.5"
+                                  style={{ backgroundColor: "rgba(59,130,246,0.1)", color: "var(--status-info)" }}>{ex}</span>
+                              ))}
                             </div>
-                          )}
+                          </div>
+                          <div>
+                            <div className="font-medium mb-0.5" style={{ color: "var(--altura-text-secondary)" }}>Status</div>
+                            <span className="capitalize" style={{ color: statusStyle.color }}>{b.status}</span>
+                            {b.default_for_exchanges && (
+                              <div className="mt-1" style={{ color: "var(--altura-text-muted)" }}>
+                                Default for: {b.default_for_exchanges.join(", ")}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="font-medium mb-1" style={{ color: "var(--altura-text-secondary)" }}>Markets Served</div>
+                          <div className="flex flex-wrap gap-1">
+                            {b.markets_served.map((m) => (
+                              <span key={m} className="font-mono rounded-full px-2.5 py-0.5"
+                                style={{ backgroundColor: "rgba(59,130,246,0.1)", color: "var(--status-info)", border: "1px solid rgba(59,130,246,0.2)" }}>{m}</span>
+                            ))}
+                          </div>
                         </div>
                       </div>
                     )}

@@ -311,7 +311,12 @@ function OrderQueueTab() {
                         className="w-full text-left px-3 py-2.5 text-xs hover:bg-white/[0.04] transition-colors"
                         style={{ color: "var(--altura-text-secondary)" }}>
                         <div className="font-medium" style={{ color: "var(--altura-text-primary)" }}>{b.name}</div>
-                        <div style={{ color: "var(--altura-text-muted)" }}>{b.exchanges.join(", ")}</div>
+                        <div className="flex flex-wrap gap-1 mt-0.5">
+                          {b.markets_served.map((m) => (
+                            <span key={m} className="font-mono rounded px-1.5 py-px"
+                              style={{ backgroundColor: "rgba(59,130,246,0.1)", color: "var(--status-info)" }}>{m}</span>
+                          ))}
+                        </div>
                       </button>
                     ))}
                   </div>
