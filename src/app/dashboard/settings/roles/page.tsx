@@ -32,6 +32,7 @@ const PERMISSION_GROUPS: { label: string; permissions: Permission[] }[] = [
   { label: "Users",           permissions: ["user:read", "user:write", "user:delete"] },
   { label: "Roles",           permissions: ["role:read", "role:write"] },
   { label: "Settings",        permissions: ["settings:read", "settings:write"] },
+  { label: "Reconciliation",  permissions: ["reconciliation:read", "reconciliation:write"] },
 ];
 
 const PERMISSION_LABELS: Record<Permission, string> = {
@@ -58,6 +59,8 @@ const PERMISSION_LABELS: Record<Permission, string> = {
   "role:write":            "Edit roles",
   "settings:read":         "View settings",
   "settings:write":        "Edit settings",
+  "reconciliation:read":   "View reconciliation",
+  "reconciliation:write":  "Manage reconciliation breaks",
 };
 
 const ROLES = Object.values(BuysideRole) as BuysideRole[];

@@ -194,6 +194,8 @@ export type BuysidePermission =
   | 'role:read'            | 'role:write'
   // Settings
   | 'settings:read'        | 'settings:write'
+  // Reconciliation
+  | 'reconciliation:read'  | 'reconciliation:write'
   // Analytics / reporting
   | 'analytics:read'       | 'report:export';
 
@@ -277,6 +279,7 @@ export const BUYSIDE_ROLE_DEFINITIONS: Record<
       'order:read', 'order:write', 'order:approve',
       'compliance:read', 'compliance:write',
       'operations:read', 'operations:write',
+      'reconciliation:read', 'reconciliation:write',
       'model_portfolio:read', 'model_portfolio:write',
       'user:read', 'user:write', 'user:delete',
       'role:read', 'role:write',
@@ -306,6 +309,7 @@ export const BUYSIDE_ROLE_DEFINITIONS: Record<
       'order:read', 'order:approve',
       'compliance:read', 'compliance:write',
       'operations:read',
+      'reconciliation:read',
       'model_portfolio:read',
       'settings:read',
       'analytics:read', 'report:export',
@@ -356,6 +360,7 @@ export const BUYSIDE_ROLE_DEFINITIONS: Record<
       'order:read',
       'compliance:read',
       'operations:read',
+      'reconciliation:read',
       'model_portfolio:read',
       'settings:read',
       'analytics:read',
@@ -379,6 +384,7 @@ export const BUYSIDE_ROLE_DEFINITIONS: Record<
       'portfolio:read',
       'order:read',
       'operations:read', 'operations:write',
+      'reconciliation:read', 'reconciliation:write',
       'model_portfolio:read',
       'settings:read',
       'analytics:read',

@@ -8,6 +8,7 @@ import {
   Users,
   Briefcase,
   LineChart,
+  Building2,
   type LucideIcon,
 } from "lucide-react";
 import { BuysideRole } from "@/types/auth";
@@ -78,6 +79,12 @@ export const navigationConfig: NavGroup[] = [
         label: "Operations",
         href: "/dashboard/operations",
         icon: TrendingUp,
+      },
+      {
+        label: "Back Office",
+        href: "/dashboard/back-office",
+        icon: Building2,
+        roles: [BuysideRole.MASTER, BuysideRole.OPERATIONS],
       },
     ],
   },
