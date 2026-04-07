@@ -1175,10 +1175,11 @@ export default function PortfolioPage() {
       )}
 
       {mode === 'trade' && (
-        <div className="mt-6 p-4 border border-zinc-700 rounded-lg bg-zinc-800/50">
-          <h3 className="text-sm font-semibold text-zinc-300 mb-3">Add New Position</h3>
-          <input type="text" placeholder="Search investable universe..." className="w-full px-3 py-2 bg-zinc-900 border border-zinc-600 rounded text-sm text-zinc-200" />
-        </div>
+        <NewPositionSearch
+          fundId={effectiveFundId}
+          existingSecurityIds={occupiedSecurityIds}
+          onAdd={handleAddNewPosition}
+        />
       )}
 
       {/* Summary totals */}
